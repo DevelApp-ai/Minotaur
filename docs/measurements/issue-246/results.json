@@ -1,0 +1,171 @@
+{
+  "minotaurCommit": "2c35f0fb19ae0ddfd45d70a719e5d7f2652c9043",
+  "harness": "Minotaur.Benchmarks.Labyrinth",
+  "track": "Minotaur #246 L3",
+  "pairsPerRule": 10,
+  "reps": 3,
+  "rules": [
+    "csharp-array-index-unvalidated-input",
+    "csharp-divide-by-constant-zero",
+    "csharp-modulo-by-constant-zero",
+    "csharp-null-deref-unguarded-maybe-null",
+    "csharp-unsafe-as-cast-deref"
+  ],
+  "corpus": {
+    "programsPerRule": 20,
+    "programs": 100,
+    "lines": 1595,
+    "expectedFindings": 50
+  },
+  "environment": {
+    "os": "Ubuntu 26.04.1 LTS",
+    "runtime": ".NET 8.0.34",
+    "architecture": "X64",
+    "logicalProcessors": 4
+  },
+  "detection": [
+    {
+      "rule": "csharp-null-deref-unguarded-maybe-null",
+      "expected": 10,
+      "truePositives": 10,
+      "falseNegatives": 0,
+      "falsePositives": 0,
+      "detectionRate": 100
+    },
+    {
+      "rule": "csharp-unsafe-as-cast-deref",
+      "expected": 10,
+      "truePositives": 10,
+      "falseNegatives": 0,
+      "falsePositives": 0,
+      "detectionRate": 100
+    },
+    {
+      "rule": "csharp-array-index-unvalidated-input",
+      "expected": 10,
+      "truePositives": 10,
+      "falseNegatives": 0,
+      "falsePositives": 0,
+      "detectionRate": 100
+    },
+    {
+      "rule": "csharp-divide-by-constant-zero",
+      "expected": 10,
+      "truePositives": 10,
+      "falseNegatives": 0,
+      "falsePositives": 0,
+      "detectionRate": 100
+    },
+    {
+      "rule": "csharp-modulo-by-constant-zero",
+      "expected": 10,
+      "truePositives": 10,
+      "falseNegatives": 0,
+      "falsePositives": 0,
+      "detectionRate": 100
+    }
+  ],
+  "overall": {
+    "truePositives": 50,
+    "falseNegatives": 0,
+    "falsePositives": 0,
+    "detectionRate": 100,
+    "precision": 100
+  },
+  "ruleSurface": {
+    "featuresUsed": [
+      "sanitizers",
+      "search-pattern",
+      "sinks",
+      "sources",
+      "taint"
+    ],
+    "totalPatterns": 23,
+    "totalCompiledDelegates": 23,
+    "totalCompileMs": 128.644,
+    "perRule": [
+      {
+        "rule": "csharp-array-index-unvalidated-input",
+        "type": "taint",
+        "entries": 3,
+        "patterns": 3,
+        "metavariables": 2,
+        "compiledDelegates": 3,
+        "compileMs": 75.599,
+        "features": [
+          "sanitizers",
+          "sinks",
+          "sources",
+          "taint"
+        ]
+      },
+      {
+        "rule": "csharp-divide-by-constant-zero",
+        "type": "search",
+        "entries": 1,
+        "patterns": 1,
+        "metavariables": 1,
+        "compiledDelegates": 1,
+        "compileMs": 1.365,
+        "features": [
+          "search-pattern"
+        ]
+      },
+      {
+        "rule": "csharp-modulo-by-constant-zero",
+        "type": "search",
+        "entries": 1,
+        "patterns": 1,
+        "metavariables": 1,
+        "compiledDelegates": 1,
+        "compileMs": 0.642,
+        "features": [
+          "search-pattern"
+        ]
+      },
+      {
+        "rule": "csharp-null-deref-unguarded-maybe-null",
+        "type": "taint",
+        "entries": 10,
+        "patterns": 10,
+        "metavariables": 3,
+        "compiledDelegates": 10,
+        "compileMs": 18.889,
+        "features": [
+          "sanitizers",
+          "sinks",
+          "sources",
+          "taint"
+        ]
+      },
+      {
+        "rule": "csharp-unsafe-as-cast-deref",
+        "type": "taint",
+        "entries": 8,
+        "patterns": 8,
+        "metavariables": 4,
+        "compiledDelegates": 8,
+        "compileMs": 32.149,
+        "features": [
+          "sanitizers",
+          "sinks",
+          "sources",
+          "taint"
+        ]
+      }
+    ]
+  },
+  "timing": {
+    "wallClockMs": 9185.2,
+    "parseMsPerFile": 18.002,
+    "fullPackMsPerFile": 0.053,
+    "perRuleMsPerFile": {
+      "csharp-null-deref-unguarded-maybe-null": 24.341,
+      "csharp-unsafe-as-cast-deref": 24.393,
+      "csharp-array-index-unvalidated-input": 24.812,
+      "csharp-divide-by-constant-zero": 24.77,
+      "csharp-modulo-by-constant-zero": 25.355
+    },
+    "allocatedBytes": 9150212424
+  }
+}
