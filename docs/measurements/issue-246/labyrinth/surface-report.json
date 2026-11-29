@@ -1,0 +1,90 @@
+{
+  "grammarName": "programming-languages/csharp10",
+  "ruleCount": 5,
+  "totalPatterns": 23,
+  "totalCompiledDelegates": 23,
+  "totalCompileMs": 128.6438,
+  "featuresUsed": [
+    "sanitizers",
+    "search-pattern",
+    "sinks",
+    "sources",
+    "taint"
+  ],
+  "rules": [
+    {
+      "ruleId": "csharp-array-index-unvalidated-input",
+      "type": "taint",
+      "severity": "ERROR",
+      "entries": 3,
+      "patterns": 3,
+      "metavariables": 2,
+      "compiledDelegates": 3,
+      "compileMs": 75.5987,
+      "features": [
+        "sanitizers",
+        "sinks",
+        "sources",
+        "taint"
+      ]
+    },
+    {
+      "ruleId": "csharp-divide-by-constant-zero",
+      "type": "search",
+      "severity": "ERROR",
+      "entries": 1,
+      "patterns": 1,
+      "metavariables": 1,
+      "compiledDelegates": 1,
+      "compileMs": 1.3653,
+      "features": [
+        "search-pattern"
+      ]
+    },
+    {
+      "ruleId": "csharp-modulo-by-constant-zero",
+      "type": "search",
+      "severity": "ERROR",
+      "entries": 1,
+      "patterns": 1,
+      "metavariables": 1,
+      "compiledDelegates": 1,
+      "compileMs": 0.6418,
+      "features": [
+        "search-pattern"
+      ]
+    },
+    {
+      "ruleId": "csharp-null-deref-unguarded-maybe-null",
+      "type": "taint",
+      "severity": "ERROR",
+      "entries": 10,
+      "patterns": 10,
+      "metavariables": 3,
+      "compiledDelegates": 10,
+      "compileMs": 18.8886,
+      "features": [
+        "sanitizers",
+        "sinks",
+        "sources",
+        "taint"
+      ]
+    },
+    {
+      "ruleId": "csharp-unsafe-as-cast-deref",
+      "type": "taint",
+      "severity": "ERROR",
+      "entries": 8,
+      "patterns": 8,
+      "metavariables": 4,
+      "compiledDelegates": 8,
+      "compileMs": 32.1494,
+      "features": [
+        "sanitizers",
+        "sinks",
+        "sources",
+        "taint"
+      ]
+    }
+  ]
+}

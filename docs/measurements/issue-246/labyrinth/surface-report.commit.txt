@@ -1,0 +1,6 @@
+Reference commit: 2c35f0fb19ae0ddfd45d70a719e5d7f2652c9043 (main)
+CI run: https://github.com/DevelApp-ai/Minotaur/actions/runs/46163609928
+Artifact: article-measurements-issue-246 (full reference-scale run,
+--pairs 10 --reps 3). The fast step's artifact
+(article-measurements-issue-246-surface) carries the same content except
+compile-ms timings, which vary per run.
