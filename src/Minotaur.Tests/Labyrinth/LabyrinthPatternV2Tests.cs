@@ -34,10 +34,11 @@ public sealed class LabyrinthPatternV2Tests
         <COALESCE> ::= "??"
         <QMARK> ::= "?"
         <NEW> ::= "new"
+        <PLUS> ::= "+"
         <COLON2> ::= "::"
 
         <expr> ::= <term> ;
-        <term> ::= IDENTIFIER | NUMBER | STRING | LPAREN | RPAREN | COMMA | EQUALS | DOT | SLASH | PERCENT | LBRACKET | RBRACKET | COALESCE | QMARK | NEW | COLON2 ;
+        <term> ::= IDENTIFIER | NUMBER | STRING | LPAREN | RPAREN | COMMA | EQUALS | DOT | SLASH | PERCENT | LBRACKET | RBRACKET | COALESCE | QMARK | NEW | COLON2 | PLUS ;
         """;
 
     public LabyrinthPatternV2Tests()
@@ -230,6 +231,23 @@ public sealed class LabyrinthPatternV2Tests
         var wrongReceiver = new LabyrinthMatchNode(
             "FunctionCall", "new", new ILabyrinthMatchNode[] { Ident("sh") }, receiver: Ident("Process"));
         Assert.False(matcher(wrongReceiver, new LabyrinthMatchContext()));
+    }
+
+    [Fact]
+    public void OperatorPattern_Concat_MatchesByOpName()
+    {
+        // Minotaur#278 item 7: string concatenation $PREFIX + $DATA materializes
+        // as op:concat (used by propagator patterns like "$SQL = $PREFIX + $DATA").
+        var matcher = new LabyrinthExpressionCompiler().Compile("r", Parse("$A + $B"));
+        var node = Operator("op:concat", Ident("prefix"), Ident("data"));
+
+        var context = new LabyrinthMatchContext();
+        Assert.True(matcher(node, context));
+        Assert.True(context.TryGet("A", out var boundA));
+        Assert.Equal("prefix", boundA.Name);
+        Assert.True(context.TryGet("B", out var boundB));
+        Assert.Equal("data", boundB.Name);
+        Assert.False(matcher(Operator("op:divide", Ident("prefix"), Ident("data")), new LabyrinthMatchContext()));
     }
 
     // ---------------------------------------------------------------------

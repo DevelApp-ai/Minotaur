@@ -150,7 +150,8 @@ public sealed class LabyrinthExpressionCompiler
             ["/"] = "op:divide",
             ["%"] = "op:modulo",
             ["as"] = "op:as",
-            ["??"] = "op:coalesce"
+            ["??"] = "op:coalesce",
+            ["+"] = "op:concat"
         };
 
     /// <summary>
@@ -161,7 +162,7 @@ public sealed class LabyrinthExpressionCompiler
     /// </summary>
     private static readonly HashSet<string> NonIdentifierValues = new(StringComparer.Ordinal)
     {
-        "(", ")", "[", "]", ",", "=", "/", "%", "?", "??", ".", "as", "new", "::"
+        "(", ")", "[", "]", ",", "=", "/", "%", "?", "??", ".", "as", "new", "::", "+"
     };
 
     private static readonly System.Reflection.MethodInfo TryBindMethod =

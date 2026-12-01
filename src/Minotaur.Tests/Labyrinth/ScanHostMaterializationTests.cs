@@ -34,10 +34,11 @@ public sealed class ScanHostMaterializationTests
         <COALESCE> ::= "??"
         <QMARK> ::= "?"
         <NEW> ::= "new"
+        <PLUS> ::= "+"
         <COLON2> ::= "::"
 
         <program> ::= <statement> ;
-        <statement> ::= IDENTIFIER | NUMBER | LPAREN | RPAREN | COMMA | SEMICOLON | EQUALS | DOT | SLASH | PERCENT | LBRACKET | RBRACKET | COALESCE | QMARK | NEW | COLON2 ;
+        <statement> ::= IDENTIFIER | NUMBER | LPAREN | RPAREN | COMMA | SEMICOLON | EQUALS | DOT | SLASH | PERCENT | LBRACKET | RBRACKET | COALESCE | QMARK | NEW | COLON2 | PLUS ;
         """;
 
     private static (LabyrinthDataFlowGraph Graph, IReadOnlyList<ILabyrinthMatchNode> Nodes) Build(
@@ -177,6 +178,20 @@ public sealed class ScanHostMaterializationTests
 
         var call = (ILabyrinthMatchNode)Find(nodes, "FunctionCall", "args");
         Assert.Equal("std.env", call.Receiver!.Name);
+    }
+
+    [Fact]
+    public void Concat_MaterializesAsOpConcat()
+    {
+        var (_, nodes) = Build("q = prefix + user;");
+
+        var op = (ILabyrinthMatchNode)Find(nodes, "FunctionCall", "op:concat");
+        Assert.Equal(2, op.Arguments.Count);
+        Assert.Equal("prefix", op.Arguments[0].Name);
+        Assert.Equal("user", op.Arguments[1].Name);
+
+        var assignment = (ILabyrinthMatchNode)Find(nodes, "Assignment", null);
+        Assert.Equal("op:concat", assignment.Arguments[1].Name);
     }
 
     [Fact]
