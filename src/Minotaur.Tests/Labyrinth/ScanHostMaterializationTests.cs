@@ -33,9 +33,10 @@ public sealed class ScanHostMaterializationTests
         <RBRACKET> ::= "]"
         <COALESCE> ::= "??"
         <QMARK> ::= "?"
+        <NEW> ::= "new"
 
         <program> ::= <statement> ;
-        <statement> ::= IDENTIFIER | NUMBER | LPAREN | RPAREN | COMMA | SEMICOLON | EQUALS | DOT | SLASH | PERCENT | LBRACKET | RBRACKET | COALESCE | QMARK ;
+        <statement> ::= IDENTIFIER | NUMBER | LPAREN | RPAREN | COMMA | SEMICOLON | EQUALS | DOT | SLASH | PERCENT | LBRACKET | RBRACKET | COALESCE | QMARK | NEW ;
         """;
 
     private static (LabyrinthDataFlowGraph Graph, IReadOnlyList<ILabyrinthMatchNode> Nodes) Build(
@@ -150,6 +151,21 @@ public sealed class ScanHostMaterializationTests
         Assert.Equal("Query", query.Name);
         Assert.Empty(query.Arguments);
         Assert.Equal("r.URL", query.Receiver!.Name);
+    }
+
+    [Fact]
+    public void NewExpression_MaterializesWithCtorArgsAndPostfixCall()
+    {
+        // Minotaur#278 item 4: new ObjectInputStream(in).readObject() ->
+        // readObject(NewExpression "ObjectInputStream" [in]).
+        var (_, nodes) = Build("new ObjectInputStream(in).readObject();");
+
+        var call = (ILabyrinthMatchNode)Find(nodes, "FunctionCall", "readObject");
+        var newExpr = call.Receiver!;
+        Assert.Equal("NewExpression", newExpr.NodeType);
+        Assert.Equal("ObjectInputStream", newExpr.Name);
+        Assert.Single(newExpr.Arguments);
+        Assert.Equal("in", newExpr.Arguments[0].Name);
     }
 
     [Fact]

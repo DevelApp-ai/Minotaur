@@ -33,9 +33,10 @@ public sealed class LabyrinthPatternV2Tests
         <RBRACKET> ::= "]"
         <COALESCE> ::= "??"
         <QMARK> ::= "?"
+        <NEW> ::= "new"
 
         <expr> ::= <term> ;
-        <term> ::= IDENTIFIER | NUMBER | STRING | LPAREN | RPAREN | COMMA | EQUALS | DOT | SLASH | PERCENT | LBRACKET | RBRACKET | COALESCE | QMARK ;
+        <term> ::= IDENTIFIER | NUMBER | STRING | LPAREN | RPAREN | COMMA | EQUALS | DOT | SLASH | PERCENT | LBRACKET | RBRACKET | COALESCE | QMARK | NEW ;
         """;
 
     public LabyrinthPatternV2Tests()
@@ -190,6 +191,29 @@ public sealed class LabyrinthPatternV2Tests
         var wrongMethod = new LabyrinthMatchNode(
             "FunctionCall", "Post", new ILabyrinthMatchNode[] { Ident("name") }, receiver: inner);
         Assert.False(matcher(wrongMethod, new LabyrinthMatchContext()));
+    }
+
+    [Fact]
+    public void ReceiverCall_NewExpressionRoot_MatchesNewNode()
+    {
+        // Minotaur#278 item 4: new BinaryFormatter().Deserialize($STREAM) —
+        // the receiver of Deserialize is the NewExpression node.
+        var matcher = new LabyrinthExpressionCompiler().Compile("r", Parse("new BinaryFormatter().Deserialize($STREAM)"));
+        var newNode = new LabyrinthMatchNode(
+            "NewExpression", "BinaryFormatter", Array.Empty<ILabyrinthMatchNode>());
+        var call = new LabyrinthMatchNode(
+            "FunctionCall", "Deserialize", new ILabyrinthMatchNode[] { Ident("stream") }, receiver: newNode);
+
+        var context = new LabyrinthMatchContext();
+        Assert.True(matcher(call, context));
+        Assert.True(context.TryGet("STREAM", out var bound));
+        Assert.Equal("stream", bound.Name);
+
+        var wrongType = new LabyrinthMatchNode(
+            "NewExpression", "JsonSerializer", Array.Empty<ILabyrinthMatchNode>());
+        var wrongCall = new LabyrinthMatchNode(
+            "FunctionCall", "Deserialize", new ILabyrinthMatchNode[] { Ident("stream") }, receiver: wrongType);
+        Assert.False(matcher(wrongCall, new LabyrinthMatchContext()));
     }
 
     // ---------------------------------------------------------------------

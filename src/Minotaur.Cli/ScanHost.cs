@@ -498,6 +498,55 @@ public static class ScanHost
                 break;
             }
 
+            if (token.Value == "new" && i + 1 < tokens.Count && IsIdentLike(tokens[i + 1]))
+            {
+                // new Type(args) materializes as a NewExpression node; a following
+                // .method(args) postfix nests onto it, so
+                // new BinaryFormatter().Deserialize(s) -> Deserialize(NewExpr).
+                var newPos = token.StartPosition;
+                i++;
+                var typeParts = new List<string> { tokens[i].Value };
+                i++;
+                while (i + 1 < tokens.Count && tokens[i].Value == "." && IsIdentLike(tokens[i + 1]))
+                {
+                    typeParts.Add(tokens[i + 1].Value);
+                    i += 2;
+                }
+
+                var ctorArgs = new List<ILabyrinthMatchNode>();
+                if (i < tokens.Count && tokens[i].Value == "(")
+                {
+                    i++;
+                    ctorArgs = ParseArgList(tokens, ref i, source, filePath, intern, all, newPos, ")");
+                }
+
+                var newNode = new SourceMatchNode("NewExpression", string.Join(".", typeParts), ctorArgs, filePath, newPos, source);
+                all.Add(newNode);
+                ILabyrinthMatchNode currentNew = newNode;
+                while (i + 1 < tokens.Count && IsIdentLike(tokens[i + 1]) &&
+                       (tokens[i].Value == "." || tokens[i].Value == "?." ||
+                        (tokens[i].Value == "?" && tokens[i + 1].Value == ".")))
+                {
+                    var chainNullConditional = tokens[i].Value != ".";
+                    i += tokens[i].Value == "?" ? 2 : 1;
+                    var chainName = tokens[i].Value;
+                    i++;
+                    if (i >= tokens.Count || tokens[i].Value != "(")
+                    {
+                        break;
+                    }
+
+                    i++;
+                    var chainArgs = ParseArgList(tokens, ref i, source, filePath, intern, all, newPos, ")");
+                    var chainReceiver = currentNew;
+                    currentNew = new SourceMatchNode("FunctionCall", chainName, chainArgs, filePath, newPos, source, chainReceiver, chainNullConditional);
+                    all.Add((SourceMatchNode)currentNew);
+                }
+
+                result.Add(WithBinaryOperatorTail(currentNew, tokens, ref i, source, filePath, intern, all, stops, newPos));
+                continue;
+            }
+
             if (!IsIdent(token))
             {
                 var literal = new SourceMatchNode(token.Type, token.Value, Array.Empty<ILabyrinthMatchNode>(), filePath, token.StartPosition, source);
