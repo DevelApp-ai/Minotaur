@@ -626,9 +626,16 @@ public sealed class LabyrinthExpressionCompiler
     // Pattern v2 shapes (issue #247)
     // ------------------------------------------------------------------
 
-    /// <summary>A parsed member-call pattern shape: <c>$X.Method(args)</c> or <c>$X?.Method(args)</c>.</summary>
+    /// <summary>One postfix segment of a member-call chain: <c>.Name</c>,
+    /// <c>?.Name</c>, optionally followed by an argument list <c>(args)</c>.</summary>
+    private sealed record CallSegment(
+        string Name, IReadOnlyList<LabyrinthPatternNode> ArgNodes, bool NullConditional, bool HasArgs);
+
+    /// <summary>A parsed member-call pattern shape: <c>$X.Method(args)</c>,
+    /// <c>$X?.Method(args)</c>, and chains like <c>r.URL.Query().Get(args)</c>
+    /// (Minotaur#278 item 5), as a receiver root plus postfix segments.</summary>
     private sealed record ReceiverCallShape(
-        LabyrinthPatternNode Receiver, string MethodName, IReadOnlyList<LabyrinthPatternNode> ArgNodes, bool NullConditional);
+        LabyrinthPatternNode Receiver, IReadOnlyList<CallSegment> Segments);
 
     /// <summary>A parsed index-access pattern shape: <c>$ARR[$I]</c> or a receiver
     /// chain <c>a.b[$I]</c> (Minotaur#278 item 2).</summary>
@@ -673,41 +680,90 @@ public sealed class LabyrinthExpressionCompiler
             return false;
         }
 
+        // Postfix chain: operand ( (.|?.) Name ( args )? )+ — the final segment
+        // must be a call (has an argument list) and must consume the input.
+        var segments = new List<CallSegment>();
         var i = 1;
-        var nullConditional = false;
-        if (IsValue(nodes[i], "?."))
+        while (i < nodes.Count)
         {
-            nullConditional = true;
+            bool nullConditional;
+            if (IsValue(nodes[i], "."))
+            {
+                nullConditional = false;
+                i++;
+            }
+            else if (IsValue(nodes[i], "?."))
+            {
+                nullConditional = true;
+                i++;
+            }
+            else if (IsValue(nodes[i], "?") && i + 1 < nodes.Count && IsValue(nodes[i + 1], "."))
+            {
+                nullConditional = true;
+                i += 2;
+            }
+            else
+            {
+                break;
+            }
+
+            if (i >= nodes.Count || !IsIdentifierLiteral(nodes[i]) || IsValue(nodes[i], "as"))
+            {
+                return false;
+            }
+
+            var name = nodes[i].Value;
             i++;
+
+            IReadOnlyList<LabyrinthPatternNode> argNodes = Array.Empty<LabyrinthPatternNode>();
+            var hasArgs = false;
+            if (i < nodes.Count && IsOpenParen(nodes[i]))
+            {
+                var depth = 0;
+                var close = -1;
+                for (var k = i; k < nodes.Count; k++)
+                {
+                    if (IsOpenParen(nodes[k]))
+                    {
+                        depth++;
+                    }
+                    else if (IsCloseParen(nodes[k]))
+                    {
+                        depth--;
+                        if (depth == 0)
+                        {
+                            close = k;
+                            break;
+                        }
+                    }
+                }
+
+                if (close < 0)
+                {
+                    return false;
+                }
+
+                argNodes = nodes.Skip(i + 1).Take(close - i - 1).ToList();
+                hasArgs = true;
+                i = close + 1;
+            }
+
+            segments.Add(new CallSegment(name, argNodes, nullConditional, hasArgs));
         }
-        else if (IsValue(nodes[i], "?") && i + 1 < nodes.Count && IsValue(nodes[i + 1], "."))
-        {
-            nullConditional = true;
-            i += 2;
-        }
-        else if (IsValue(nodes[i], "."))
-        {
-            i++;
-        }
-        else
+
+        if (segments.Count == 0 || !segments[^1].HasArgs || i != nodes.Count)
         {
             return false;
         }
 
-        if (i >= nodes.Count || !IsIdentifierLiteral(nodes[i]) || IsValue(nodes[i], "as"))
+        // Multi-segment chains need an identifier root (a metavariable root only
+        // works for the single-segment v2 shape $X.Method(...)).
+        if (segments.Count > 1 && nodes[0].Kind != LabyrinthPatternNodeKind.Literal)
         {
             return false;
         }
 
-        var methodName = nodes[i].Value;
-        i++;
-        if (i >= nodes.Count || !IsOpenParen(nodes[i]) || !IsCloseParen(nodes[^1]) || i == nodes.Count - 1)
-        {
-            return false;
-        }
-
-        var argNodes = nodes.Skip(i + 1).Take(nodes.Count - i - 2).ToList();
-        shape = new ReceiverCallShape(nodes[0], methodName, argNodes, nullConditional);
+        shape = new ReceiverCallShape(nodes[0], segments);
         return true;
     }
 
@@ -856,25 +912,71 @@ public sealed class LabyrinthExpressionCompiler
     /// </summary>
     private static Expression BuildReceiverCallBody(ReceiverCallShape shape, Expression callNode, ParameterExpression ctx)
     {
+        var last = shape.Segments[^1];
         Expression body = Expression.Equal(
             Expression.Property(callNode, nameof(ILabyrinthMatchNode.NodeType)),
             Expression.Constant(FunctionCallNodeType));
         body = AndAlso(body, Expression.Equal(
             Expression.Property(callNode, nameof(ILabyrinthMatchNode.Name)),
-            Expression.Constant(shape.MethodName)));
+            Expression.Constant(last.Name)));
         body = AndAlso(body, Expression.Equal(
             Expression.Property(callNode, nameof(ILabyrinthMatchNode.IsNullConditional)),
-            Expression.Constant(shape.NullConditional)));
+            Expression.Constant(last.NullConditional)));
 
         var receiver = Expression.Property(callNode, nameof(ILabyrinthMatchNode.Receiver));
         body = AndAlso(body, Expression.NotEqual(
             receiver,
             Expression.Constant(null, typeof(ILabyrinthMatchNode))));
-        body = AndAlso(body, shape.Receiver.Kind == LabyrinthPatternNodeKind.Metavariable
-            ? Expression.Call(ctx, TryBindMethod, Expression.Constant(shape.Receiver.MetavariableName), receiver)
-            : EqualName(receiver, shape.Receiver.Value));
+        body = AndAlso(body, BuildReceiverMatch(shape.Receiver, shape.Segments.Take(shape.Segments.Count - 1).ToList(), receiver, ctx));
 
-        return AndAlso(body, BuildArgumentsBody(shape.ArgNodes, callNode, ctx));
+        return AndAlso(body, BuildArgumentsBody(last.ArgNodes, callNode, ctx));
+    }
+
+    /// <summary>
+    /// Matches a call's <see cref="ILabyrinthMatchNode.Receiver"/> against the
+    /// receiver prefix of a member-call chain: a bare operand for single-segment
+    /// patterns, a dot-joined identifier chain when all prefix segments are
+    /// argument-less (<c>r.URL</c> in <c>r.URL.Query()</c>, matching ScanHost's
+    /// interning), or a recursive call match when a prefix segment has args
+    /// (<c>a.b().c()</c>).
+    /// </summary>
+    private static Expression BuildReceiverMatch(
+        LabyrinthPatternNode root, IReadOnlyList<CallSegment> prefix, Expression receiver, ParameterExpression ctx)
+    {
+        if (prefix.Count == 0)
+        {
+            return root.Kind == LabyrinthPatternNodeKind.Metavariable
+                ? Expression.Call(ctx, TryBindMethod, Expression.Constant(root.MetavariableName), receiver)
+                : EqualName(receiver, root.Value);
+        }
+
+        var lastPrefix = prefix[^1];
+        if (lastPrefix.HasArgs)
+        {
+            Expression body = Expression.Equal(
+                Expression.Property(receiver, nameof(ILabyrinthMatchNode.NodeType)),
+                Expression.Constant(FunctionCallNodeType));
+            body = AndAlso(body, Expression.Equal(
+                Expression.Property(receiver, nameof(ILabyrinthMatchNode.Name)),
+                Expression.Constant(lastPrefix.Name)));
+            body = AndAlso(body, Expression.Equal(
+                Expression.Property(receiver, nameof(ILabyrinthMatchNode.IsNullConditional)),
+                Expression.Constant(lastPrefix.NullConditional)));
+
+            var innerReceiver = Expression.Property(receiver, nameof(ILabyrinthMatchNode.Receiver));
+            body = AndAlso(body, Expression.NotEqual(
+                innerReceiver,
+                Expression.Constant(null, typeof(ILabyrinthMatchNode))));
+            body = AndAlso(body, BuildReceiverMatch(
+                root, prefix.Take(prefix.Count - 1).ToList(), innerReceiver, ctx));
+            return AndAlso(body, BuildArgumentsBody(lastPrefix.ArgNodes, receiver, ctx));
+        }
+
+        // Argument-less prefix: identifier chain root.sep.name... compared by
+        // dot-joined name, exactly how ScanHost.Intern materializes it.
+        var names = new List<string> { root.Value };
+        names.AddRange(prefix.Where(sg => !sg.HasArgs).Select(sg => sg.Name));
+        return EqualName(receiver, string.Join(".", names));
     }
 
     /// <summary>

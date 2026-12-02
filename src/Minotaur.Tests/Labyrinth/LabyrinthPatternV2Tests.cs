@@ -171,6 +171,27 @@ public sealed class LabyrinthPatternV2Tests
             Assert.Equal(LabyrinthPatternNodeKind.Metavariable, n.Kind));
     }
 
+    [Fact]
+    public void ReceiverCall_ChainedCalls_MatchNestedReceiver()
+    {
+        // Minotaur#278 item 5: r.URL.Query().Get($DATA) — the receiver of Get
+        // is the Query call, whose receiver is the interned "r.URL" identifier.
+        var matcher = new LabyrinthExpressionCompiler().Compile("r", Parse("r.URL.Query().Get($DATA)"));
+        var inner = new LabyrinthMatchNode(
+            "FunctionCall", "Query", Array.Empty<ILabyrinthMatchNode>(), receiver: Ident("r.URL"));
+        var outer = new LabyrinthMatchNode(
+            "FunctionCall", "Get", new ILabyrinthMatchNode[] { Ident("name") }, receiver: inner);
+
+        var context = new LabyrinthMatchContext();
+        Assert.True(matcher(outer, context));
+        Assert.True(context.TryGet("DATA", out var bound));
+        Assert.Equal("name", bound.Name);
+
+        var wrongMethod = new LabyrinthMatchNode(
+            "FunctionCall", "Post", new ILabyrinthMatchNode[] { Ident("name") }, receiver: inner);
+        Assert.False(matcher(wrongMethod, new LabyrinthMatchContext()));
+    }
+
     // ---------------------------------------------------------------------
     // Receiver-member call patterns: $X.Method(...)
     // ---------------------------------------------------------------------
