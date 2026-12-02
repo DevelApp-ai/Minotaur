@@ -507,7 +507,7 @@ public static class ScanHost
                 i++;
                 var typeParts = new List<string> { tokens[i].Value };
                 i++;
-                while (i + 1 < tokens.Count && tokens[i].Value == "." && IsIdentLike(tokens[i + 1]))
+                while (i + 1 < tokens.Count && (tokens[i].Value == "." || tokens[i].Value == "::") && IsIdentLike(tokens[i + 1]))
                 {
                     typeParts.Add(tokens[i + 1].Value);
                     i += 2;
@@ -565,7 +565,7 @@ public static class ScanHost
             // marker distinguishes safe derefs (v2).
             while (i < tokens.Count)
             {
-                if (tokens[i].Value == "." && i + 1 < tokens.Count && IsIdentLike(tokens[i + 1]))
+                if ((tokens[i].Value == "." || tokens[i].Value == "::") && i + 1 < tokens.Count && IsIdentLike(tokens[i + 1]))
                 {
                     parts.Add(tokens[i + 1].Value);
                     i += 2;

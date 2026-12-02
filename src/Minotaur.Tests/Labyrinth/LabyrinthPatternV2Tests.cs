@@ -34,9 +34,10 @@ public sealed class LabyrinthPatternV2Tests
         <COALESCE> ::= "??"
         <QMARK> ::= "?"
         <NEW> ::= "new"
+        <COLON2> ::= "::"
 
         <expr> ::= <term> ;
-        <term> ::= IDENTIFIER | NUMBER | STRING | LPAREN | RPAREN | COMMA | EQUALS | DOT | SLASH | PERCENT | LBRACKET | RBRACKET | COALESCE | QMARK | NEW ;
+        <term> ::= IDENTIFIER | NUMBER | STRING | LPAREN | RPAREN | COMMA | EQUALS | DOT | SLASH | PERCENT | LBRACKET | RBRACKET | COALESCE | QMARK | NEW | COLON2 ;
         """;
 
     public LabyrinthPatternV2Tests()
@@ -214,6 +215,21 @@ public sealed class LabyrinthPatternV2Tests
         var wrongCall = new LabyrinthMatchNode(
             "FunctionCall", "Deserialize", new ILabyrinthMatchNode[] { Ident("stream") }, receiver: wrongType);
         Assert.False(matcher(wrongCall, new LabyrinthMatchContext()));
+    }
+
+    [Fact]
+    public void ReceiverCall_ColonColonPath_MatchesAsMemberChain()
+    {
+        // Minotaur#278 item 8: Rust-style paths treat :: like . —
+        // Command::new("sh") is the call new("sh") with receiver "Command".
+        var matcher = new LabyrinthExpressionCompiler().Compile("r", Parse("Command::new(\"sh\")"));
+        var call = new LabyrinthMatchNode(
+            "FunctionCall", "new", new ILabyrinthMatchNode[] { Ident("sh") }, receiver: Ident("Command"));
+        Assert.True(matcher(call, new LabyrinthMatchContext()));
+
+        var wrongReceiver = new LabyrinthMatchNode(
+            "FunctionCall", "new", new ILabyrinthMatchNode[] { Ident("sh") }, receiver: Ident("Process"));
+        Assert.False(matcher(wrongReceiver, new LabyrinthMatchContext()));
     }
 
     // ---------------------------------------------------------------------
