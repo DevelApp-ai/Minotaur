@@ -161,7 +161,7 @@ public sealed class LabyrinthExpressionCompiler
     /// </summary>
     private static readonly HashSet<string> NonIdentifierValues = new(StringComparer.Ordinal)
     {
-        "(", ")", "[", "]", ",", "=", "/", "%", "?", "??", ".", "as", "new"
+        "(", ")", "[", "]", ",", "=", "/", "%", "?", "??", ".", "as", "new", "::"
     };
 
     private static readonly System.Reflection.MethodInfo TryBindMethod =
@@ -695,7 +695,7 @@ public sealed class LabyrinthExpressionCompiler
             i = 1;
             var typeParts = new List<string> { nodes[i].Value };
             i++;
-            while (i + 1 < nodes.Count && IsValue(nodes[i], ".") && IsIdentifierLiteral(nodes[i + 1]))
+            while (i + 1 < nodes.Count && (IsValue(nodes[i], ".") || IsValue(nodes[i], "::")) && IsIdentifierLiteral(nodes[i + 1]))
             {
                 typeParts.Add(nodes[i + 1].Value);
                 i += 2;
@@ -737,11 +737,10 @@ public sealed class LabyrinthExpressionCompiler
         // Postfix chain: root ( (.|?.) Name ( args )? )+ — the final segment
         // must be a call (has an argument list) and must consume the input.
         var segments = new List<CallSegment>();
-        var i = 1;
         while (i < nodes.Count)
         {
             bool nullConditional;
-            if (IsValue(nodes[i], "."))
+            if (IsValue(nodes[i], ".") || IsValue(nodes[i], "::"))
             {
                 nullConditional = false;
                 i++;
@@ -875,7 +874,7 @@ public sealed class LabyrinthExpressionCompiler
         var i = 1;
         while (i < nodes.Count)
         {
-            if (IsValue(nodes[i], "."))
+            if (IsValue(nodes[i], ".") || IsValue(nodes[i], "::"))
             {
                 i++;
             }

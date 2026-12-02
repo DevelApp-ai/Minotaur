@@ -34,9 +34,10 @@ public sealed class ScanHostMaterializationTests
         <COALESCE> ::= "??"
         <QMARK> ::= "?"
         <NEW> ::= "new"
+        <COLON2> ::= "::"
 
         <program> ::= <statement> ;
-        <statement> ::= IDENTIFIER | NUMBER | LPAREN | RPAREN | COMMA | SEMICOLON | EQUALS | DOT | SLASH | PERCENT | LBRACKET | RBRACKET | COALESCE | QMARK | NEW ;
+        <statement> ::= IDENTIFIER | NUMBER | LPAREN | RPAREN | COMMA | SEMICOLON | EQUALS | DOT | SLASH | PERCENT | LBRACKET | RBRACKET | COALESCE | QMARK | NEW | COLON2 ;
         """;
 
     private static (LabyrinthDataFlowGraph Graph, IReadOnlyList<ILabyrinthMatchNode> Nodes) Build(
@@ -166,6 +167,16 @@ public sealed class ScanHostMaterializationTests
         Assert.Equal("ObjectInputStream", newExpr.Name);
         Assert.Single(newExpr.Arguments);
         Assert.Equal("in", newExpr.Arguments[0].Name);
+    }
+
+    [Fact]
+    public void ColonColonPath_MaterializesAsMemberCall()
+    {
+        // std::env::args() -> call args() with interned receiver "std.env".
+        var (_, nodes) = Build("std::env::args();");
+
+        var call = (ILabyrinthMatchNode)Find(nodes, "FunctionCall", "args");
+        Assert.Equal("std.env", call.Receiver!.Name);
     }
 
     [Fact]
