@@ -138,6 +138,7 @@ public sealed class LabyrinthExpressionCompiler
     private const string FunctionCallNodeType = "FunctionCall";
     private const string AssignmentNodeType = "Assignment";
     private const string IndexAccessNodeType = "IndexAccess";
+    private const string NewExpressionNodeType = "NewExpression";
 
     /// <summary>
     /// Binary operators materialized as op: FunctionCall nodes (pattern v2, issue #247):
@@ -160,7 +161,7 @@ public sealed class LabyrinthExpressionCompiler
     /// </summary>
     private static readonly HashSet<string> NonIdentifierValues = new(StringComparer.Ordinal)
     {
-        "(", ")", "[", "]", ",", "=", "/", "%", "?", "??", ".", "as"
+        "(", ")", "[", "]", ",", "=", "/", "%", "?", "??", ".", "as", "new"
     };
 
     private static readonly System.Reflection.MethodInfo TryBindMethod =
@@ -631,11 +632,16 @@ public sealed class LabyrinthExpressionCompiler
     private sealed record CallSegment(
         string Name, IReadOnlyList<LabyrinthPatternNode> ArgNodes, bool NullConditional, bool HasArgs);
 
+    /// <summary>A parsed <c>new Type(args)</c> constructor pattern (Minotaur#278
+    /// item 4), materialized as a <c>NewExpression</c> node.</summary>
+    private sealed record NewExpressionShape(string TypeName, IReadOnlyList<LabyrinthPatternNode> ArgNodes);
+
     /// <summary>A parsed member-call pattern shape: <c>$X.Method(args)</c>,
-    /// <c>$X?.Method(args)</c>, and chains like <c>r.URL.Query().Get(args)</c>
-    /// (Minotaur#278 item 5), as a receiver root plus postfix segments.</summary>
+    /// <c>$X?.Method(args)</c>, chains like <c>r.URL.Query().Get(args)</c>
+    /// (item 5), and <c>new T(args).Method(...)</c> (item 4), as a receiver root
+    /// (operand or new-expression) plus postfix segments.</summary>
     private sealed record ReceiverCallShape(
-        LabyrinthPatternNode Receiver, IReadOnlyList<CallSegment> Segments);
+        LabyrinthPatternNode? Receiver, NewExpressionShape? NewRoot, IReadOnlyList<CallSegment> Segments);
 
     /// <summary>A parsed index-access pattern shape: <c>$ARR[$I]</c> or a receiver
     /// chain <c>a.b[$I]</c> (Minotaur#278 item 2).</summary>
@@ -675,12 +681,60 @@ public sealed class LabyrinthExpressionCompiler
     private static bool TrySplitReceiverCall(IReadOnlyList<LabyrinthPatternNode> nodes, out ReceiverCallShape shape)
     {
         shape = null!;
-        if (nodes.Count < 5 || !IsOperand(nodes[0]))
+        if (nodes.Count < 5)
         {
             return false;
         }
 
-        // Postfix chain: operand ( (.|?.) Name ( args )? )+ — the final segment
+        LabyrinthPatternNode? receiver = null;
+        NewExpressionShape? newRoot = null;
+        var i = 0;
+        if (IsValue(nodes[0], "new") && i + 1 < nodes.Count && IsIdentifierLiteral(nodes[1]))
+        {
+            // new Type(args) root (item 4); dotted type names allowed.
+            i = 1;
+            var typeParts = new List<string> { nodes[i].Value };
+            i++;
+            while (i + 1 < nodes.Count && IsValue(nodes[i], ".") && IsIdentifierLiteral(nodes[i + 1]))
+            {
+                typeParts.Add(nodes[i + 1].Value);
+                i += 2;
+            }
+
+            IReadOnlyList<LabyrinthPatternNode> ctorArgs = Array.Empty<LabyrinthPatternNode>();
+            if (i < nodes.Count && IsOpenParen(nodes[i]))
+            {
+                var depth = 0;
+                var close = -1;
+                for (var k = i; k < nodes.Count; k++)
+                {
+                    if (IsOpenParen(nodes[k])) { depth++; }
+                    else if (IsCloseParen(nodes[k])) { depth--; if (depth == 0) { close = k; break; } }
+                }
+
+                if (close < 0)
+                {
+                    return false;
+                }
+
+                ctorArgs = nodes.Skip(i + 1).Take(close - i - 1).ToList();
+                i = close + 1;
+            }
+
+            newRoot = new NewExpressionShape(string.Join(".", typeParts), ctorArgs);
+        }
+        else
+        {
+            if (!IsOperand(nodes[0]))
+            {
+                return false;
+            }
+
+            receiver = nodes[0];
+            i = 1;
+        }
+
+        // Postfix chain: root ( (.|?.) Name ( args )? )+ — the final segment
         // must be a call (has an argument list) and must consume the input.
         var segments = new List<CallSegment>();
         var i = 1;
@@ -756,14 +810,14 @@ public sealed class LabyrinthExpressionCompiler
             return false;
         }
 
-        // Multi-segment chains need an identifier root (a metavariable root only
+        // Multi-segment chains need a literal root (a metavariable root only
         // works for the single-segment v2 shape $X.Method(...)).
-        if (segments.Count > 1 && nodes[0].Kind != LabyrinthPatternNodeKind.Literal)
+        if (segments.Count > 1 && newRoot is null && receiver?.Kind != LabyrinthPatternNodeKind.Literal)
         {
             return false;
         }
 
-        shape = new ReceiverCallShape(nodes[0], segments);
+        shape = new ReceiverCallShape(receiver, newRoot, segments);
         return true;
     }
 
@@ -927,7 +981,8 @@ public sealed class LabyrinthExpressionCompiler
         body = AndAlso(body, Expression.NotEqual(
             receiver,
             Expression.Constant(null, typeof(ILabyrinthMatchNode))));
-        body = AndAlso(body, BuildReceiverMatch(shape.Receiver, shape.Segments.Take(shape.Segments.Count - 1).ToList(), receiver, ctx));
+        body = AndAlso(body, BuildReceiverMatch(
+            shape.Receiver, shape.NewRoot, shape.Segments.Take(shape.Segments.Count - 1).ToList(), receiver, ctx));
 
         return AndAlso(body, BuildArgumentsBody(last.ArgNodes, callNode, ctx));
     }
@@ -941,11 +996,22 @@ public sealed class LabyrinthExpressionCompiler
     /// (<c>a.b().c()</c>).
     /// </summary>
     private static Expression BuildReceiverMatch(
-        LabyrinthPatternNode root, IReadOnlyList<CallSegment> prefix, Expression receiver, ParameterExpression ctx)
+        LabyrinthPatternNode? root, NewExpressionShape? newRoot, IReadOnlyList<CallSegment> prefix, Expression receiver, ParameterExpression ctx)
     {
         if (prefix.Count == 0)
         {
-            return root.Kind == LabyrinthPatternNodeKind.Metavariable
+            if (newRoot is not null)
+            {
+                Expression newBody = Expression.Equal(
+                    Expression.Property(receiver, nameof(ILabyrinthMatchNode.NodeType)),
+                    Expression.Constant(NewExpressionNodeType));
+                newBody = AndAlso(newBody, Expression.Equal(
+                    Expression.Property(receiver, nameof(ILabyrinthMatchNode.Name)),
+                    Expression.Constant(newRoot.TypeName)));
+                return AndAlso(newBody, BuildArgumentsBody(newRoot.ArgNodes, receiver, ctx));
+            }
+
+            return root!.Kind == LabyrinthPatternNodeKind.Metavariable
                 ? Expression.Call(ctx, TryBindMethod, Expression.Constant(root.MetavariableName), receiver)
                 : EqualName(receiver, root.Value);
         }
@@ -968,12 +1034,17 @@ public sealed class LabyrinthExpressionCompiler
                 innerReceiver,
                 Expression.Constant(null, typeof(ILabyrinthMatchNode))));
             body = AndAlso(body, BuildReceiverMatch(
-                root, prefix.Take(prefix.Count - 1).ToList(), innerReceiver, ctx));
+                root, newRoot, prefix.Take(prefix.Count - 1).ToList(), innerReceiver, ctx));
             return AndAlso(body, BuildArgumentsBody(lastPrefix.ArgNodes, receiver, ctx));
         }
 
         // Argument-less prefix: identifier chain root.sep.name... compared by
         // dot-joined name, exactly how ScanHost.Intern materializes it.
+        if (root is null)
+        {
+            return Expression.Constant(false); // new X().a.b() without an intermediate call: unsupported
+        }
+
         var names = new List<string> { root.Value };
         names.AddRange(prefix.Where(sg => !sg.HasArgs).Select(sg => sg.Name));
         return EqualName(receiver, string.Join(".", names));
