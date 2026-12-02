@@ -136,6 +136,23 @@ public sealed class ScanHostMaterializationTests
     }
 
     [Fact]
+    public void ChainedCalls_MaterializeNestedReceiver()
+    {
+        // Minotaur#278 item 5: r.URL.Query().Get(name) -> Get(Query("r.URL")).
+        var (_, nodes) = Build("r.URL.Query().Get(name);");
+
+        var get = (ILabyrinthMatchNode)Find(nodes, "FunctionCall", "Get");
+        Assert.Single(get.Arguments);
+        Assert.Equal("name", get.Arguments[0].Name);
+
+        var query = get.Receiver!;
+        Assert.Equal("FunctionCall", query.NodeType);
+        Assert.Equal("Query", query.Name);
+        Assert.Empty(query.Arguments);
+        Assert.Equal("r.URL", query.Receiver!.Name);
+    }
+
+    [Fact]
     public void Assignment_CoalesceMaterializesOpCoalesce()
     {
         var (_, nodes) = Build("h = first ?? fallback;");

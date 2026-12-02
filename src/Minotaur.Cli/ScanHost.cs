@@ -449,6 +449,42 @@ public static class ScanHost
         return new SourceMatchNode("Expression", null, sequence, filePath, position, source);
     }
 
+    /// <summary>Parses a comma-separated argument list up to and including the
+    /// closing token (")" or "]"), returning one node per argument.</summary>
+    private static List<ILabyrinthMatchNode> ParseArgList(
+        List<StepToken> tokens, ref int i, string source, string filePath,
+        Dictionary<string, SourceMatchNode> intern, List<SourceMatchNode> all, int position, string close)
+    {
+        var args = new List<ILabyrinthMatchNode>();
+        var argStops = new HashSet<string>(StringComparer.Ordinal) { ",", close };
+        while (i < tokens.Count && tokens[i].Value != close)
+        {
+            if (tokens[i].Value == ",")
+            {
+                i++;
+                continue;
+            }
+
+            var before = i;
+            var arg = ParseExpr(tokens, ref i, source, filePath, intern, all, argStops);
+            if (i == before)
+            {
+                i++;
+            }
+
+            args.Add(arg.Count == 1
+                ? arg[0]
+                : new SourceMatchNode("Expression", null, arg, filePath, position, source));
+        }
+
+        if (i < tokens.Count)
+        {
+            i++; // consume the closing token
+        }
+
+        return args;
+    }
+
     private static List<ILabyrinthMatchNode> ParseExpr(
         List<StepToken> tokens, ref int i, string source, string filePath,
         Dictionary<string, SourceMatchNode> intern, List<SourceMatchNode> all, HashSet<string> stops)
@@ -507,32 +543,7 @@ public static class ScanHost
             if (i < tokens.Count && tokens[i].Value == "(")
             {
                 i++;
-                var callArgs = new List<ILabyrinthMatchNode>();
-                var argStops = new HashSet<string>(StringComparer.Ordinal) { ",", ")" };
-                while (i < tokens.Count && tokens[i].Value != ")")
-                {
-                    if (tokens[i].Value == ",")
-                    {
-                        i++;
-                        continue;
-                    }
-
-                    var before = i;
-                    var arg = ParseExpr(tokens, ref i, source, filePath, intern, all, argStops);
-                    if (i == before)
-                    {
-                        i++;
-                    }
-
-                    callArgs.Add(arg.Count == 1
-                        ? arg[0]
-                        : new SourceMatchNode("Expression", null, arg, filePath, startPos, source));
-                }
-
-                if (i < tokens.Count)
-                {
-                    i++;
-                }
+                var callArgs = ParseArgList(tokens, ref i, source, filePath, intern, all, startPos, ")");
 
                 // v2: split receiver from method name; bare calls keep the
                 // receiver-free FunctionCall of v1.
@@ -551,7 +562,32 @@ public static class ScanHost
 
                 var call = new SourceMatchNode("FunctionCall", callName, callArgs, filePath, startPos, source, receiver, nullConditional);
                 all.Add(call);
-                result.Add(WithBinaryOperatorTail(call, tokens, ref i, source, filePath, intern, all, stops, startPos));
+
+                // Postfix chain (Minotaur#278 item 5): a call followed by
+                // .name(args) nests as a new call whose Receiver is the previous
+                // node, so r.URL.Query().Get(x) materializes Get(Query(r.URL)).
+                ILabyrinthMatchNode current = call;
+                while (i + 1 < tokens.Count && IsIdentLike(tokens[i + 1]) &&
+                       (tokens[i].Value == "." || tokens[i].Value == "?." ||
+                        (tokens[i].Value == "?" && tokens[i + 1].Value == ".")))
+                {
+                    var chainNullConditional = tokens[i].Value != ".";
+                    i += tokens[i].Value == "?" ? 2 : 1;
+                    var chainName = tokens[i].Value;
+                    i++;
+                    if (i >= tokens.Count || tokens[i].Value != "(")
+                    {
+                        break; // property access after a call: leave to the outer loop
+                    }
+
+                    i++;
+                    var chainArgs = ParseArgList(tokens, ref i, source, filePath, intern, all, startPos, ")");
+                    var chainReceiver = current;
+                    current = new SourceMatchNode("FunctionCall", chainName, chainArgs, filePath, startPos, source, chainReceiver, chainNullConditional);
+                    all.Add((SourceMatchNode)current);
+                }
+
+                result.Add(WithBinaryOperatorTail(current, tokens, ref i, source, filePath, intern, all, stops, startPos));
             }
             else if (i < tokens.Count && IsIndexOpen(tokens, i))
             {
