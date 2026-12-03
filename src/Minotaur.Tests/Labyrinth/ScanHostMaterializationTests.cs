@@ -21,6 +21,7 @@ public sealed class ScanHostMaterializationTests
         <WS> ::= /[ \t\r\n]+/ => { skip(); }
         <IDENTIFIER> ::= /[a-zA-Z_][a-zA-Z0-9_]*/
         <NUMBER> ::= /[0-9]+/
+        <STRING> ::= /\"[^\"]*\"/
         <LPAREN> ::= "("
         <RPAREN> ::= ")"
         <COMMA> ::= ","
@@ -35,10 +36,13 @@ public sealed class ScanHostMaterializationTests
         <QMARK> ::= "?"
         <NEW> ::= "new"
         <PLUS> ::= "+"
+        <LBRACE> ::= "{"
+        <RBRACE> ::= "}"
+        <COLON> ::= ":"
         <COLON2> ::= "::"
 
         <program> ::= <statement> ;
-        <statement> ::= IDENTIFIER | NUMBER | LPAREN | RPAREN | COMMA | SEMICOLON | EQUALS | DOT | SLASH | PERCENT | LBRACKET | RBRACKET | COALESCE | QMARK | NEW | COLON2 | PLUS ;
+        <statement> ::= IDENTIFIER | NUMBER | STRING | LPAREN | RPAREN | COMMA | SEMICOLON | EQUALS | DOT | SLASH | PERCENT | LBRACKET | RBRACKET | COALESCE | QMARK | NEW | COLON2 | PLUS | LBRACE | RBRACE | COLON ;
         """;
 
     private static (LabyrinthDataFlowGraph Graph, IReadOnlyList<ILabyrinthMatchNode> Nodes) Build(
@@ -192,6 +196,19 @@ public sealed class ScanHostMaterializationTests
 
         var assignment = (ILabyrinthMatchNode)Find(nodes, "Assignment", null);
         Assert.Equal("op:concat", assignment.Arguments[1].Name);
+    }
+
+    [Fact]
+    public void ObjectLiteral_MaterializesProperties()
+    {
+        var (_, nodes) = Build("{ \"api_key\": \"hunter2\", \"user\": \"bob\" }");
+
+        var obj = (ILabyrinthMatchNode)Find(nodes, "ObjectLiteral", null);
+        Assert.Equal(2, obj.Arguments.Count);
+        var first = obj.Arguments[0];
+        Assert.Equal("Property", first.NodeType);
+        Assert.Equal("api_key", first.Name);
+        Assert.Single(first.Arguments);
     }
 
     [Fact]
