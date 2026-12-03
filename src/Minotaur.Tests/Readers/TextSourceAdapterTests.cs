@@ -134,13 +134,13 @@ public sealed class TextSourceAdapterTests
 
         // Sheet order and names come from workbook.xml, not the file names.
         Assert.Equal("Sheet1", document.Parts[0].Name);
-        Assert.Equal("""
-            A1: AKIA1234567890ABCDEF
-            B1: 42
-            A2: inline text
-            B2: 42
-            B2[f]: SUM(B1)
-            """, document.Parts[0].Text);
+        // Newline-explicit expected value: Windows CI runners check text
+        // files out with CRLF (core.autocrlf on the runner image), which a
+        // multi-line raw string literal would absorb into the expectation;
+        // escaped \n keeps it platform-independent.
+        Assert.Equal(
+            "A1: AKIA1234567890ABCDEF\nB1: 42\nA2: inline text\nB2: 42\nB2[f]: SUM(B1)",
+            document.Parts[0].Text);
 
         Assert.Equal("Data", document.Parts[1].Name);
         Assert.Equal("C3: literal", document.Parts[1].Text);
