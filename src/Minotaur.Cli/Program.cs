@@ -1,4 +1,5 @@
 using Minotaur.Labyrinth;
+using Minotaur.Readers;
 
 namespace Minotaur.Cli;
 
@@ -172,14 +173,44 @@ public static class Program
             return LabyrinthExitCodes.ConfigurationError;
         }
 
+        // Text source adapters (Minotaur issue #296): every file is read
+        // through the adapter manager instead of File.ReadAllText directly,
+        // so .docx/.xlsx/.pptx scan without a separate conversion step and
+        // unknown text formats fall back to UTF-8 (no change for text).
+        var readers = new TextSourceAdapterManager();
+        var skipped = 0;
         var findings = new List<LabyrinthTaintFinding>();
         foreach (var file in files)
         {
-            var source = File.ReadAllText(file);
-            var graph = ScanHost.BuildGraph(source, file, grammarContent, target.Directory, out var nodes);
-            findings.AddRange(compiledRules is not null
-                ? ScanHost.RunCompiledRules(compiledRules, graph, nodes, file)
-                : ScanHost.RunRules(yamlPack!.RuleSet, grammarContent, target.Directory, graph, nodes, file));
+            TextDocument document;
+            try
+            {
+                document = readers.Read(file);
+            }
+            catch (TextSourceReadException ex)
+            {
+                Console.Error.WriteLine($"minotaur: warning: skipping '{file}': {ex.Message}");
+                skipped++;
+                continue;
+            }
+
+            foreach (var part in document.Parts)
+            {
+                // Finding locations carry the part provenance
+                // ("deck.pptx (slides/slide3.xml)"); rule path filters keep
+                // matching the plain file path.
+                var locationPath = file + part.LocationSuffix;
+                var graph = ScanHost.BuildGraph(part.Text, locationPath, grammarContent, target.Directory, out var nodes);
+                findings.AddRange(compiledRules is not null
+                    ? ScanHost.RunCompiledRules(compiledRules, graph, nodes, file)
+                    : ScanHost.RunRules(yamlPack!.RuleSet, grammarContent, target.Directory, graph, nodes, file));
+            }
+        }
+
+        if (skipped > 0)
+        {
+            Console.Error.WriteLine(
+                $"minotaur: warning: skipped {skipped} file(s) that no text adapter could read.");
         }
 
         if (options.TryGetValue("write-baseline", out var writeBaseline))
@@ -270,8 +301,12 @@ public static class Program
                           root with per-grammar subdirectories (then only rules/<grammar> is
                           used), a single pack directory, or a binary rule pack file built by
                           'pack build' (patterns pre-compiled; the pack is refused when the
-                          target grammar content changed since it was built). Exit codes: 0 no
-                          findings, 1 findings, 2 configuration error.
+                          target grammar content changed since it was built). Files are read
+                          through text adapters (issue #296): .docx/.xlsx/.pptx scan directly
+                          (findings carry the part they came from), other text formats fall
+                          back to UTF-8, binary files without an adapter are skipped with a
+                          warning. Direct file --src scans any format; directory scans filter
+                          by --ext. Exit codes: 0 no findings, 1 findings, 2 configuration error.
             verify-corpus Run the Minotaur-Labyrinth tests/ corpus through the engine and
                           check every case's expected.json (used by Minotaur-Labyrinth CI).
                           --rules may also be a binary rule pack file.
