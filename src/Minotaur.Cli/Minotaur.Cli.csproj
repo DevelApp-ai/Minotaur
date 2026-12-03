@@ -10,6 +10,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Minotaur.Labyrinth\Minotaur.Labyrinth.csproj" />
+    <ProjectReference Include="..\Minotaur.Readers\Minotaur.Readers.csproj" />
   </ItemGroup>
 
 </Project>
