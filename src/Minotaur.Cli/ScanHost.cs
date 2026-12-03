@@ -359,6 +359,11 @@ public static class ScanHost
             opName = "op:coalesce";
             width = 1;
         }
+        else if (value == "+")
+        {
+            opName = "op:concat";
+            width = 1;
+        }
         else if (value == "?" && i + 1 < tokens.Count && tokens[i + 1].Value == "?")
         {
             opName = "op:coalesce";
@@ -376,7 +381,7 @@ public static class ScanHost
     /// Folds v2 binary operators onto a materialized primary: for each
     /// operator token, parses the right-hand operand and wraps the pair in an
     /// op: node (<c>op:divide</c>, <c>op:modulo</c>, <c>op:as</c>,
-    /// <c>op:coalesce</c>), left-associatively.
+    /// <c>op:coalesce</c>, <c>op:concat</c>), left-associatively.
     /// </summary>
     private static ILabyrinthMatchNode WithBinaryOperatorTail(
         ILabyrinthMatchNode lhs, List<StepToken> tokens, ref int i, string source, string filePath,
@@ -392,7 +397,7 @@ public static class ScanHost
             // right-leaning tree the pattern compiler does not match.
             var operandStops = new HashSet<string>(stops, StringComparer.Ordinal)
             {
-                ";", ",", ")", "]", "/", "%", "as", "?", "??"
+                ";", ",", ")", "]", "/", "%", "as", "?", "??", "+"
             };
             var rhsList = ParseExpr(tokens, ref i, source, filePath, intern, all, operandStops);
             var rhs = rhsList.Count switch
@@ -551,8 +556,11 @@ public static class ScanHost
             {
                 var literal = new SourceMatchNode(token.Type, token.Value, Array.Empty<ILabyrinthMatchNode>(), filePath, token.StartPosition, source);
                 all.Add(literal);
-                result.Add(literal);
                 i++;
+                // Literals are operator-chain heads too ("SELECT " + user ->
+                // op:concat), not just identifiers (Minotaur#278 item 7). The
+                // tail starts at the token AFTER the literal (i was advanced).
+                result.Add(WithBinaryOperatorTail(literal, tokens, ref i, source, filePath, intern, all, stops, token.StartPosition));
                 continue;
             }
 
