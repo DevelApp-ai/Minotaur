@@ -503,6 +503,58 @@ public static class ScanHost
                 break;
             }
 
+            if (token.Value == "{")
+            {
+                // Object literal { "key": value, ... } materializes as an
+                // ObjectLiteral node whose Arguments are Property nodes
+                // (Name = key text, Arguments[0] = value) (Minotaur#278 item 1).
+                var objPos = token.StartPosition;
+                i++;
+                var props = new List<ILabyrinthMatchNode>();
+                var pairStops = new HashSet<string>(StringComparer.Ordinal) { ",", "}" };
+                while (i < tokens.Count && tokens[i].Value != "}")
+                {
+                    if (tokens[i].Value == ",")
+                    {
+                        i++;
+                        continue;
+                    }
+
+                    var keyTok = tokens[i];
+                    i++;
+                    ILabyrinthMatchNode[] valueArgs = Array.Empty<ILabyrinthMatchNode>();
+                    if (i < tokens.Count && tokens[i].Value == ":")
+                    {
+                        i++;
+                        var before = i;
+                        var v = ParseExpr(tokens, ref i, source, filePath, intern, all, pairStops);
+                        if (i == before)
+                        {
+                            i++;
+                        }
+
+                        valueArgs = v.Count == 1
+                            ? new ILabyrinthMatchNode[] { v[0] }
+                            : new ILabyrinthMatchNode[] { new SourceMatchNode("Expression", null, v, filePath, keyTok.StartPosition, source) };
+                    }
+
+                    var key = keyTok.Type == "STRING" ? keyTok.Value.Trim('"') : keyTok.Value;
+                    var prop = new SourceMatchNode("Property", key, valueArgs, filePath, keyTok.StartPosition, source);
+                    all.Add(prop);
+                    props.Add(prop);
+                }
+
+                if (i < tokens.Count)
+                {
+                    i++; // consume }
+                }
+
+                var obj = new SourceMatchNode("ObjectLiteral", null, props, filePath, objPos, source);
+                all.Add(obj);
+                result.Add(WithBinaryOperatorTail(obj, tokens, ref i, source, filePath, intern, all, stops, objPos));
+                continue;
+            }
+
             if (token.Value == "new" && i + 1 < tokens.Count && IsIdentLike(tokens[i + 1]))
             {
                 // new Type(args) materializes as a NewExpression node; a following

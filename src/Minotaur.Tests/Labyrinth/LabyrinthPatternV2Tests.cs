@@ -35,10 +35,13 @@ public sealed class LabyrinthPatternV2Tests
         <QMARK> ::= "?"
         <NEW> ::= "new"
         <PLUS> ::= "+"
+        <LBRACE> ::= "{"
+        <RBRACE> ::= "}"
+        <COLON> ::= ":"
         <COLON2> ::= "::"
 
         <expr> ::= <term> ;
-        <term> ::= IDENTIFIER | NUMBER | STRING | LPAREN | RPAREN | COMMA | EQUALS | DOT | SLASH | PERCENT | LBRACKET | RBRACKET | COALESCE | QMARK | NEW | COLON2 | PLUS ;
+        <term> ::= IDENTIFIER | NUMBER | STRING | LPAREN | RPAREN | COMMA | EQUALS | DOT | SLASH | PERCENT | LBRACKET | RBRACKET | COALESCE | QMARK | NEW | COLON2 | PLUS | LBRACE | RBRACE | COLON ;
         """;
 
     public LabyrinthPatternV2Tests()
@@ -248,6 +251,25 @@ public sealed class LabyrinthPatternV2Tests
         Assert.True(context.TryGet("B", out var boundB));
         Assert.Equal("data", boundB.Name);
         Assert.False(matcher(Operator("op:divide", Ident("prefix"), Ident("data")), new LabyrinthMatchContext()));
+    }
+
+    [Fact]
+    public void ObjectLiteralPattern_MatchesPropertyAndBindsValue()
+    {
+        // Minotaur#278 item 1: { "api_key": $SECRET } matches an ObjectLiteral
+        // containing a Property named api_key whose value binds $SECRET.
+        var matcher = new LabyrinthExpressionCompiler().Compile("r", Parse("{ \"api_key\": $SECRET }"));
+        var prop = new LabyrinthMatchNode("Property", "api_key", new ILabyrinthMatchNode[] { Ident("hunter2") });
+        var obj = new LabyrinthMatchNode("ObjectLiteral", null, new ILabyrinthMatchNode[] { prop });
+
+        var context = new LabyrinthMatchContext();
+        Assert.True(matcher(obj, context));
+        Assert.True(context.TryGet("SECRET", out var bound));
+        Assert.Equal("hunter2", bound.Name);
+
+        var wrongKey = new LabyrinthMatchNode("Property", "password", new ILabyrinthMatchNode[] { Ident("hunter2") });
+        var wrongObj = new LabyrinthMatchNode("ObjectLiteral", null, new ILabyrinthMatchNode[] { wrongKey });
+        Assert.False(matcher(wrongObj, new LabyrinthMatchContext()));
     }
 
     // ---------------------------------------------------------------------

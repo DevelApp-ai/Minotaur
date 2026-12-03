@@ -139,6 +139,8 @@ public sealed class LabyrinthExpressionCompiler
     private const string AssignmentNodeType = "Assignment";
     private const string IndexAccessNodeType = "IndexAccess";
     private const string NewExpressionNodeType = "NewExpression";
+    private const string ObjectLiteralNodeType = "ObjectLiteral";
+    private const string PropertyNodeType = "Property";
 
     /// <summary>
     /// Binary operators materialized as op: FunctionCall nodes (pattern v2, issue #247):
@@ -162,7 +164,7 @@ public sealed class LabyrinthExpressionCompiler
     /// </summary>
     private static readonly HashSet<string> NonIdentifierValues = new(StringComparer.Ordinal)
     {
-        "(", ")", "[", "]", ",", "=", "/", "%", "?", "??", ".", "as", "new", "::", "+"
+        "(", ")", "[", "]", ",", "=", "/", "%", "?", "??", ".", "as", "new", "::", "+", "{", "}", ":"
     };
 
     private static readonly System.Reflection.MethodInfo TryBindMethod =
@@ -422,6 +424,12 @@ public sealed class LabyrinthExpressionCompiler
             return BuildIndexAccessBody(indexShape, node, ctx);
         }
 
+        // Object literal (v2): '{ "key": $V, ... }'.
+        if (TrySplitObjectLiteral(nodes, out var objShape))
+        {
+            return BuildObjectLiteralBody(objShape, node, ctx);
+        }
+
         // Binary operator chain (v2): "$A / $Z", "$A as $B", "$A / $B / $C".
         if (TrySplitBinaryOperator(nodes, out var opShape))
         {
@@ -514,6 +522,11 @@ public sealed class LabyrinthExpressionCompiler
         if (TrySplitIndexAccess(rhsNodes, out var indexShape))
         {
             return AndAlso(body, BuildIndexAccessBody(indexShape, right, ctx));
+        }
+
+        if (TrySplitObjectLiteral(rhsNodes, out var objShape))
+        {
+            return AndAlso(body, BuildObjectLiteralBody(objShape, right, ctx));
         }
 
         if (TrySplitBinaryOperator(rhsNodes, out var opShape))
@@ -648,6 +661,12 @@ public sealed class LabyrinthExpressionCompiler
     /// chain <c>a.b[$I]</c> (Minotaur#278 item 2).</summary>
     private sealed record IndexAccessShape(
         IReadOnlyList<LabyrinthPatternNode> Receiver, IReadOnlyList<LabyrinthPatternNode> ArgNodes);
+
+    /// <summary>A parsed object-literal pattern shape: <c>{ "key": $V, ... }</c>
+    /// (Minotaur#278 item 1). Each pair is a key literal plus a single-token value
+    /// operand; matching is "contains": every pattern pair must be present in the
+    /// ObjectLiteral's Property arguments.</summary>
+    private sealed record ObjectLiteralShape(IReadOnlyList<(string Key, LabyrinthPatternNode Value)> Pairs);
 
     /// <summary>A parsed binary-operator chain shape: <c>$A / $B / $C</c>.</summary>
     private sealed record OperatorChainShape(
@@ -901,6 +920,96 @@ public sealed class LabyrinthExpressionCompiler
         }
 
         return true;
+    }
+
+    /// <summary>Recognizes <c>{ "key": $V, ... }</c>: braces with comma-separated
+    /// key:value pairs, key a single literal, value a single operand.</summary>
+    private static bool TrySplitObjectLiteral(IReadOnlyList<LabyrinthPatternNode> nodes, out ObjectLiteralShape shape)
+    {
+        shape = null!;
+        if (nodes.Count < 3 || !IsValue(nodes[0], "{") || !IsValue(nodes[^1], "}"))
+        {
+            return false;
+        }
+
+        var pairs = new List<(string Key, LabyrinthPatternNode Value)>();
+        foreach (var group in SplitTopLevel(nodes.Skip(1).Take(nodes.Count - 2).ToList(), ","))
+        {
+            if (group.Count != 3 || group[0].Kind != LabyrinthPatternNodeKind.Literal || !IsValue(group[1], ":") || !IsOperand(group[2]))
+            {
+                return false;
+            }
+
+            var key = group[0].TokenType == "STRING" ? group[0].Value.Trim('"') : group[0].Value;
+            pairs.Add((key, group[2]));
+        }
+
+        shape = new ObjectLiteralShape(pairs);
+        return true;
+    }
+
+    /// <summary>Splits nodes on a top-level separator value, tracking ()/[]/{} depth.</summary>
+    private static List<List<LabyrinthPatternNode>> SplitTopLevel(IReadOnlyList<LabyrinthPatternNode> nodes, string separator)
+    {
+        var groups = new List<List<LabyrinthPatternNode>>();
+        var current = new List<LabyrinthPatternNode>();
+        var depth = 0;
+        foreach (var n in nodes)
+        {
+            if (IsOpenParen(n) || IsValue(n, "[") || IsValue(n, "{"))
+            {
+                depth++;
+            }
+            else if (IsCloseParen(n) || IsValue(n, "]") || IsValue(n, "}"))
+            {
+                depth--;
+            }
+            else if (depth == 0 && IsValue(n, separator))
+            {
+                groups.Add(current);
+                current = new List<LabyrinthPatternNode>();
+                continue;
+            }
+
+            current.Add(n);
+        }
+
+        groups.Add(current);
+        return groups;
+    }
+
+    private static Expression BuildObjectLiteralBody(ObjectLiteralShape shape, Expression node, ParameterExpression ctx)
+    {
+        Expression body = Expression.Equal(
+            Expression.Property(node, nameof(ILabyrinthMatchNode.NodeType)),
+            Expression.Constant(ObjectLiteralNodeType));
+
+        foreach (var (key, value) in shape.Pairs)
+        {
+            var prop = Expression.Parameter(typeof(ILabyrinthMatchNode), "prop");
+            Expression propBody = Expression.Equal(
+                Expression.Property(prop, nameof(ILabyrinthMatchNode.NodeType)),
+                Expression.Constant(PropertyNodeType));
+            propBody = AndAlso(propBody, Expression.Equal(
+                Expression.Property(prop, nameof(ILabyrinthMatchNode.Name)),
+                Expression.Constant(key)));
+            propBody = AndAlso(propBody, Expression.Equal(ArgumentsCount(prop), Expression.Constant(1)));
+
+            var valueNode = IndexArgumentAt(prop, 0);
+            propBody = AndAlso(propBody, value.Kind == LabyrinthPatternNodeKind.Metavariable
+                ? Expression.Call(ctx, TryBindMethod, Expression.Constant(value.MetavariableName), valueNode)
+                : EqualName(valueNode, LiteralText(value)));
+
+            var any = Expression.Call(
+                typeof(Enumerable),
+                nameof(Enumerable.Any),
+                new[] { typeof(ILabyrinthMatchNode) },
+                Expression.Property(node, nameof(ILabyrinthMatchNode.Arguments)),
+                Expression.Lambda<Func<ILabyrinthMatchNode, bool>>(propBody, prop));
+            body = AndAlso(body, any);
+        }
+
+        return body;
     }
 
     /// <summary>
