@@ -490,6 +490,75 @@ public static class ScanHost
         return args;
     }
 
+    /// <summary>
+    /// Speculatively parses an object literal <c>{ "key": value, ... }</c> at token
+    /// position <paramref name="i"/> (which must point at the opening <c>{</c>).
+    /// The braced content must be a comma-separated list of <c>key: value</c> pairs
+    /// whose keys are string literals or bare words; anything else (a class, method,
+    /// or initializer block) rewinds <paramref name="i"/> and returns false, so
+    /// blocks keep materializing as plain literal tokens exactly as before
+    /// (Minotaur#278 item 1).
+    /// </summary>
+    private static bool TryParseObjectLiteral(
+        List<StepToken> tokens, ref int i, string source, string filePath,
+        Dictionary<string, SourceMatchNode> intern, List<SourceMatchNode> all,
+        out SourceMatchNode obj)
+    {
+        obj = null!;
+        var startI = i;
+        var allCount = all.Count;
+        var objPos = tokens[i].StartPosition;
+        i++;
+        var props = new List<ILabyrinthMatchNode>();
+        var pairStops = new HashSet<string>(StringComparer.Ordinal) { ",", "}" };
+        while (i < tokens.Count && tokens[i].Value != "}")
+        {
+            if (tokens[i].Value == ",")
+            {
+                i++;
+                continue;
+            }
+
+            var keyTok = tokens[i];
+            var isStringKey = keyTok.Type.ToUpperInvariant().Contains("STRING");
+            if ((!isStringKey && !IsIdentLike(keyTok)) || i + 1 >= tokens.Count || tokens[i + 1].Value != ":")
+            {
+                i = startI;
+                all.RemoveRange(allCount, all.Count - allCount);
+                return false;
+            }
+
+            i += 2; // consume key and ':'
+            var v = ParseExpr(tokens, ref i, source, filePath, intern, all, pairStops);
+            if (v.Count == 0)
+            {
+                i = startI;
+                all.RemoveRange(allCount, all.Count - allCount);
+                return false;
+            }
+
+            var valueArgs = v.Count == 1
+                ? new ILabyrinthMatchNode[] { v[0] }
+                : new ILabyrinthMatchNode[] { new SourceMatchNode("Expression", null, v, filePath, keyTok.StartPosition, source) };
+            var key = isStringKey ? keyTok.Value.Trim('"') : keyTok.Value;
+            var prop = new SourceMatchNode("Property", key, valueArgs, filePath, keyTok.StartPosition, source);
+            all.Add(prop);
+            props.Add(prop);
+        }
+
+        if (props.Count == 0 || i >= tokens.Count || tokens[i].Value != "}")
+        {
+            i = startI;
+            all.RemoveRange(allCount, all.Count - allCount);
+            return false;
+        }
+
+        i++; // consume }
+        obj = new SourceMatchNode("ObjectLiteral", null, props, filePath, objPos, source);
+        all.Add(obj);
+        return true;
+    }
+
     private static List<ILabyrinthMatchNode> ParseExpr(
         List<StepToken> tokens, ref int i, string source, string filePath,
         Dictionary<string, SourceMatchNode> intern, List<SourceMatchNode> all, HashSet<string> stops)
@@ -503,55 +572,12 @@ public static class ScanHost
                 break;
             }
 
-            if (token.Value == "{")
+            if (token.Value == "{" && TryParseObjectLiteral(tokens, ref i, source, filePath, intern, all, out var objNode))
             {
                 // Object literal { "key": value, ... } materializes as an
                 // ObjectLiteral node whose Arguments are Property nodes
                 // (Name = key text, Arguments[0] = value) (Minotaur#278 item 1).
-                var objPos = token.StartPosition;
-                i++;
-                var props = new List<ILabyrinthMatchNode>();
-                var pairStops = new HashSet<string>(StringComparer.Ordinal) { ",", "}" };
-                while (i < tokens.Count && tokens[i].Value != "}")
-                {
-                    if (tokens[i].Value == ",")
-                    {
-                        i++;
-                        continue;
-                    }
-
-                    var keyTok = tokens[i];
-                    i++;
-                    ILabyrinthMatchNode[] valueArgs = Array.Empty<ILabyrinthMatchNode>();
-                    if (i < tokens.Count && tokens[i].Value == ":")
-                    {
-                        i++;
-                        var before = i;
-                        var v = ParseExpr(tokens, ref i, source, filePath, intern, all, pairStops);
-                        if (i == before)
-                        {
-                            i++;
-                        }
-
-                        valueArgs = v.Count == 1
-                            ? new ILabyrinthMatchNode[] { v[0] }
-                            : new ILabyrinthMatchNode[] { new SourceMatchNode("Expression", null, v, filePath, keyTok.StartPosition, source) };
-                    }
-
-                    var key = keyTok.Type == "STRING" ? keyTok.Value.Trim('"') : keyTok.Value;
-                    var prop = new SourceMatchNode("Property", key, valueArgs, filePath, keyTok.StartPosition, source);
-                    all.Add(prop);
-                    props.Add(prop);
-                }
-
-                if (i < tokens.Count)
-                {
-                    i++; // consume }
-                }
-
-                var obj = new SourceMatchNode("ObjectLiteral", null, props, filePath, objPos, source);
-                all.Add(obj);
-                result.Add(WithBinaryOperatorTail(obj, tokens, ref i, source, filePath, intern, all, stops, objPos));
+                result.Add(WithBinaryOperatorTail(objNode, tokens, ref i, source, filePath, intern, all, stops, objNode.Position));
                 continue;
             }
 
