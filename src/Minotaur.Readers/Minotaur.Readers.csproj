@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Description>Text source adapters for the Minotaur stack (Minotaur issue #296): read .docx/.xlsx/.pptx documents directly as text with part-level provenance, with plain UTF-8 text as the default fallback adapter so every existing text workflow works with no change. Format adapters are plugins (the same runtime-pluggable idiom as the language plugins).</Description>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+</Project>
