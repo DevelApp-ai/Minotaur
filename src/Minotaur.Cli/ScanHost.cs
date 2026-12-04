@@ -572,6 +572,70 @@ public static class ScanHost
                 break;
             }
 
+            if (token.Value == "unsafe" && i + 1 < tokens.Count && tokens[i + 1].Value == "{")
+            {
+                // unsafe { ... } materializes as a Block node named "unsafe"
+                // with the inner statements as Arguments (Minotaur#278 blocks).
+                var blockPos = token.StartPosition;
+                i += 2; // unsafe {
+                var inner = new List<ILabyrinthMatchNode>();
+                var blockStops = new HashSet<string>(StringComparer.Ordinal) { "}" };
+                while (i < tokens.Count && tokens[i].Value != "}")
+                {
+                    var before = i;
+                    var stmts = ParseExpr(tokens, ref i, source, filePath, intern, all, blockStops);
+                    if (i == before)
+                    {
+                        i++;
+                    }
+
+                    inner.AddRange(stmts);
+                }
+
+                if (i < tokens.Count)
+                {
+                    i++; // consume }
+                }
+
+                var block = new SourceMatchNode("Block", "unsafe", inner, filePath, blockPos, source);
+                all.Add(block);
+                result.Add(WithBinaryOperatorTail(block, tokens, ref i, source, filePath, intern, all, stops, blockPos));
+                continue;
+            }
+
+            if (token.Value.Length > 2 && token.Value.StartsWith("<") && token.Value.EndsWith(">") && !token.Value.StartsWith("</"))
+            {
+                // <name>content</name> materializes as an XmlElement node
+                // (Name = tag, Arguments = content nodes) (Minotaur#278 xml).
+                var elemPos = token.StartPosition;
+                var tagName = token.Value.Substring(1, token.Value.Length - 2);
+                var closeValue = "</" + tagName + ">";
+                i++;
+                var content = new List<ILabyrinthMatchNode>();
+                var elemStops = new HashSet<string>(StringComparer.Ordinal) { closeValue };
+                while (i < tokens.Count && tokens[i].Value != closeValue)
+                {
+                    var before = i;
+                    var c = ParseExpr(tokens, ref i, source, filePath, intern, all, elemStops);
+                    if (i == before)
+                    {
+                        i++;
+                    }
+
+                    content.AddRange(c);
+                }
+
+                if (i < tokens.Count)
+                {
+                    i++; // consume the close tag
+                }
+
+                var elem = new SourceMatchNode("XmlElement", tagName, content, filePath, elemPos, source);
+                all.Add(elem);
+                result.Add(WithBinaryOperatorTail(elem, tokens, ref i, source, filePath, intern, all, stops, elemPos));
+                continue;
+            }
+
             if (token.Value == "{" && TryParseObjectLiteral(tokens, ref i, source, filePath, intern, all, out var objNode))
             {
                 // Object literal { "key": value, ... } materializes as an

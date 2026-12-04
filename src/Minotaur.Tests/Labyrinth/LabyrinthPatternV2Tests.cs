@@ -35,13 +35,15 @@ public sealed class LabyrinthPatternV2Tests
         <QMARK> ::= "?"
         <NEW> ::= "new"
         <PLUS> ::= "+"
+        <UNSAFE> ::= "unsafe"
+        <TAG> ::= /<\/?[a-zA-Z][a-zA-Z0-9]*>/
         <LBRACE> ::= "{"
         <RBRACE> ::= "}"
         <COLON> ::= ":"
         <COLON2> ::= "::"
 
         <expr> ::= <term> ;
-        <term> ::= IDENTIFIER | NUMBER | STRING | LPAREN | RPAREN | COMMA | EQUALS | DOT | SLASH | PERCENT | LBRACKET | RBRACKET | COALESCE | QMARK | NEW | COLON2 | PLUS | LBRACE | RBRACE | COLON ;
+        <term> ::= IDENTIFIER | NUMBER | STRING | LPAREN | RPAREN | COMMA | EQUALS | DOT | SLASH | PERCENT | LBRACKET | RBRACKET | COALESCE | QMARK | NEW | COLON2 | PLUS | LBRACE | RBRACE | COLON | UNSAFE | TAG ;
         """;
 
     public LabyrinthPatternV2Tests()
@@ -285,6 +287,34 @@ public sealed class LabyrinthPatternV2Tests
         Assert.True(matcher(call, context));
         Assert.True(context.TryGet("CMD", out var cmd));
         Assert.Equal("input", cmd.Name);
+    }
+
+    [Fact]
+    public void BlockPattern_UnsafeMatchesBlockNode()
+    {
+        // Minotaur#278 blocks: 'unsafe { ... }' matches any Block named unsafe.
+        var matcher = new LabyrinthExpressionCompiler().Compile("r", Parse("unsafe { ... }"));
+        var block = new LabyrinthMatchNode("Block", "unsafe", new ILabyrinthMatchNode[] { Ident("x") });
+        Assert.True(matcher(block, new LabyrinthMatchContext()));
+
+        var wrongKeyword = new LabyrinthMatchNode("Block", "try", new ILabyrinthMatchNode[] { Ident("x") });
+        Assert.False(matcher(wrongKeyword, new LabyrinthMatchContext()));
+    }
+
+    [Fact]
+    public void XmlElementPattern_MatchesTagAndBindsContent()
+    {
+        // Minotaur#278 xml: '<password>$SECRET</password>'.
+        var matcher = new LabyrinthExpressionCompiler().Compile("r", Parse("<password>$SECRET</password>"));
+        var elem = new LabyrinthMatchNode("XmlElement", "password", new ILabyrinthMatchNode[] { Ident("hunter2") });
+
+        var context = new LabyrinthMatchContext();
+        Assert.True(matcher(elem, context));
+        Assert.True(context.TryGet("SECRET", out var bound));
+        Assert.Equal("hunter2", bound.Name);
+
+        var wrongTag = new LabyrinthMatchNode("XmlElement", "username", new ILabyrinthMatchNode[] { Ident("hunter2") });
+        Assert.False(matcher(wrongTag, new LabyrinthMatchContext()));
     }
 
     [Fact]
