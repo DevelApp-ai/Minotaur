@@ -1,0 +1,52 @@
+name: Temporary failed-check log dump
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  checks: read
+  actions: read
+  issues: write
+
+jobs:
+  dump:
+    if: github.event.pull_request.head.ref == 'vibe/labyrinth-v2-misc-ab407c'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b
+        with:
+          script: |
+            const head = context.sha;
+            const wanted = ['build-and-test', 'Multi-Platform Build Test (macos-latest, 8.0.x)'];
+            let results = {};
+            for (let i = 0; i < 30; i++) {
+              const checks = await github.rest.checks.listForRef({ owner: context.repo.owner, repo: context.repo.repo, ref: head });
+              const crs = checks.data.check_runs || [];
+              let allDone = true;
+              for (const w of wanted) {
+                const c = crs.find(function (x) { return x.name === w; });
+                if (!c) { allDone = false; continue; }
+                if (c.status !== 'completed') { allDone = false; continue; }
+                if (!results[w] && c.conclusion === 'failure') { results[w] = c; }
+              }
+              if (allDone || Object.keys(results).length === wanted.length) break;
+              await new Promise(function (r) { setTimeout(r, 60000); });
+            }
+            let body = 'CI failure logs for head ' + head.slice(0, 8) + ':\n';
+            for (const w of wanted) {
+              const c = results[w];
+              if (!c) { body += '\n## ' + w + ' (no failure captured)\n'; continue; }
+              body += '\n## ' + w + ' (' + c.conclusion + ')\n' + c.details_url + '\n';
+              const m = (c.details_url || '').match(/\/job\/(\d+)/);
+              if (m) {
+                try {
+                  const logs = await github.request('GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs', { owner: context.repo.owner, repo: context.repo.repo, job_id: Number(m[1]) });
+                  const lines = String(logs.data || '').split('\n');
+                  const errIdx = lines.map(function (l, ix) { return /error|failed|Failed|FAILED/.test(l) ? ix : -1; }).filter(function (ix) { return ix >= 0; });
+                  const start = errIdx.length ? Math.max(0, Math.min.apply(null, errIdx) - 20) : Math.max(0, lines.length - 120);
+                  body += '~~~\n' + lines.slice(start, start + 200).join('\n') + '\n~~~';
+                } catch (e) { body += 'log fetch error: ' + e; }
+              }
+            }
+            await github.rest.issues.createComment({ owner: context.repo.owner, repo: context.repo.repo, issue_number: context.issue.number, body: body });
