@@ -94,6 +94,16 @@ public sealed class LabyrinthPatternParser : IDisposable
         foreach (var token in LabyrinthTokenTiling.Resolve(result.Tokens)
                      .Where(t =>
                      {
+                         // Type-based filter plus a value-based backstop: some
+                         // target grammars name their whitespace token rule
+                         // differently (whitespace, opt-whitespace, ...), and a
+                         // surviving space token breaks argument/assignment
+                         // splitting (Minotaur#278).
+                         if (string.IsNullOrWhiteSpace(t.Value))
+                         {
+                             return false;
+                         }
+
                          var type = t.Type.ToUpperInvariant();
                          return !type.Contains("WS") && !type.Contains("WHITESPACE") && !type.Contains("COMMENT");
                      }))

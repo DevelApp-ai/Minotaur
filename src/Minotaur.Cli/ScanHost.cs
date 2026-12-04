@@ -308,6 +308,11 @@ public static class ScanHost
 
     private static bool IsSkippable(StepToken token)
     {
+        if (string.IsNullOrWhiteSpace(token.Value))
+        {
+            return true;
+        }
+
         var type = token.Type.ToUpperInvariant();
         return type.Contains("WS") || type.Contains("WHITESPACE") || type.Contains("COMMENT");
     }
