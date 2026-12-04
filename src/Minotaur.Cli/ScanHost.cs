@@ -309,7 +309,7 @@ public static class ScanHost
     private static bool IsSkippable(StepToken token)
     {
         var type = token.Type.ToUpperInvariant();
-        return type.Contains("WS") || type.Contains("COMMENT");
+        return type.Contains("WS") || type.Contains("WHITESPACE") || type.Contains("COMMENT");
     }
 
     private static bool IsIdent(StepToken token)
