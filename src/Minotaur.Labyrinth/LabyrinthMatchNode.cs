@@ -172,6 +172,29 @@ public sealed class LabyrinthMatchContext
     /// <summary>Looks up an existing binding.</summary>
     public bool TryGet(string metavariable, out ILabyrinthMatchNode node) => _bindings.TryGetValue(metavariable, out node!);
 
+    /// <summary>
+    /// Binds a metavariable to the receiver prefix of an interned member name:
+    /// for a lhs node named "psi.Arguments" and suffix ".Arguments", binds "psi"
+    /// (member-assignment LHS with a metavariable root, Minotaur#278).
+    /// </summary>
+    public bool TryBindMemberRoot(string metavariable, string suffix, ILabyrinthMatchNode node)
+    {
+        var name = node.Name;
+        if (name is null || !name.EndsWith(suffix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var prefix = name.Substring(0, name.Length - suffix.Length);
+        if (_bindings.TryGetValue(metavariable, out var existing))
+        {
+            return existing.Name == prefix;
+        }
+
+        _bindings[metavariable] = new LabyrinthMatchNode("Identifier", prefix, Array.Empty<ILabyrinthMatchNode>());
+        return true;
+    }
+
     /// <summary>Clears all bindings, returning the context to a fresh state.</summary>
     public void Clear() => _bindings.Clear();
 }

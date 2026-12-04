@@ -167,6 +167,9 @@ public sealed class LabyrinthExpressionCompiler
         "(", ")", "[", "]", ",", "=", "/", "%", "?", "??", ".", "as", "new", "::", "+", "{", "}", ":"
     };
 
+    private static readonly System.Reflection.MethodInfo TryBindMemberRootMethod =
+        typeof(LabyrinthMatchContext).GetMethod(nameof(LabyrinthMatchContext.TryBindMemberRoot),
+            new[] { typeof(string), typeof(string), typeof(ILabyrinthMatchNode) })!;
     private static readonly System.Reflection.MethodInfo TryBindMethod =
         typeof(LabyrinthMatchContext).GetMethod(nameof(LabyrinthMatchContext.TryBind),
             new[] { typeof(string), typeof(ILabyrinthMatchNode) })
@@ -395,16 +398,17 @@ public sealed class LabyrinthExpressionCompiler
         var equalsIndex = FindTopLevelEquals(nodes);
         if (equalsIndex > 0 && equalsIndex < nodes.Count - 1)
         {
-            if (equalsIndex > 1)
+            var lhsNodes = nodes.Take(equalsIndex).ToList();
+            if (lhsNodes.Count > 1 && !IsMemberChain(lhsNodes))
             {
                 throw new LabyrinthRuleException(
                     $"Pattern '{pattern.Pattern}' has an unsupported assignment shape: " +
-                    "only '<metavariable-or-identifier> = <rhs>' is supported.");
+                    "only '<metavariable-or-identifier> = <rhs>' (optionally a member chain " +
+                    "like '$PSI.Arguments = $ARGS') is supported.");
             }
 
-            var lhs = nodes[0];
             var rhs = new LabyrinthPatternAst(pattern.Pattern, nodes.Skip(equalsIndex + 1).ToArray());
-            return BuildAssignmentBody(lhs, rhs, node, ctx);
+            return BuildAssignmentBody(lhsNodes, rhs, node, ctx);
         }
 
         if (nodes.Count == 0)
@@ -428,6 +432,13 @@ public sealed class LabyrinthExpressionCompiler
         if (TrySplitObjectLiteral(nodes, out var objShape))
         {
             return BuildObjectLiteralBody(objShape, node, ctx);
+        }
+
+        // Bare member chain (v2): "request.data" matches the interned
+        // identifier node (ScanHost materializes a.b.c as one "a.b.c" node).
+        if (nodes.Count > 1 && nodes[0].Kind == LabyrinthPatternNodeKind.Literal && IsMemberChain(nodes))
+        {
+            return EqualName(node, string.Join(".", nodes.Where(IsIdentifierLiteral).Select(n => n.Value)));
         }
 
         // Binary operator chain (v2): "$A / $Z", "$A as $B", "$A / $B / $C".
@@ -473,9 +484,9 @@ public sealed class LabyrinthExpressionCompiler
     }
 
     private static Expression BuildAssignmentBody(
-        LabyrinthPatternNode lhs, LabyrinthPatternAst rhs, ParameterExpression node, ParameterExpression ctx)
+        IReadOnlyList<LabyrinthPatternNode> lhsNodes, LabyrinthPatternAst rhs, ParameterExpression node, ParameterExpression ctx)
     {
-        if (lhs.Kind == LabyrinthPatternNodeKind.Ellipsis)
+        if (lhsNodes.Count == 0 || lhsNodes.Any(n => n.Kind == LabyrinthPatternNodeKind.Ellipsis))
         {
             throw new LabyrinthRuleException("Assignment left-hand side cannot be an ellipsis.");
         }
@@ -485,11 +496,28 @@ public sealed class LabyrinthExpressionCompiler
             Expression.Constant(AssignmentNodeType));
         body = AndAlso(body, Expression.Equal(ArgumentsCount(node), Expression.Constant(2)));
 
-        // Left-hand side: bind (metavariable) or compare (identifier literal).
+        // Left-hand side: bind (metavariable) or compare (identifier literal);
+        // a member chain ("$PSI.Arguments = ..." / "psi.Arguments = ...") compares
+        // by the dot-joined interned name, or binds the metavariable root to the
+        // receiver prefix (Minotaur#278 member-assignment LHS).
         var left = IndexArgumentAt(node, 0);
-        body = AndAlso(body, lhs.Kind == LabyrinthPatternNodeKind.Metavariable
-            ? Expression.Call(ctx, TryBindMethod, Expression.Constant(lhs.MetavariableName), left)
-            : EqualName(left, lhs.Value));
+        if (lhsNodes.Count == 1)
+        {
+            body = AndAlso(body, lhsNodes[0].Kind == LabyrinthPatternNodeKind.Metavariable
+                ? Expression.Call(ctx, TryBindMethod, Expression.Constant(lhsNodes[0].MetavariableName), left)
+                : EqualName(left, lhsNodes[0].Value));
+        }
+        else if (lhsNodes[0].Kind == LabyrinthPatternNodeKind.Metavariable)
+        {
+            var suffix = "." + string.Join(".", lhsNodes.Skip(1).Where(IsIdentifierLiteral).Select(n => n.Value));
+            body = AndAlso(body, Expression.Call(
+                ctx, TryBindMemberRootMethod,
+                Expression.Constant(lhsNodes[0].MetavariableName), Expression.Constant(suffix), left));
+        }
+        else
+        {
+            body = AndAlso(body, EqualName(left, string.Join(".", lhsNodes.Where(IsIdentifierLiteral).Select(n => n.Value))));
+        }
 
         // Right-hand side (v2): any supported expression shape — a call, a
         // member call with receiver, an index access, a binary operator chain,
@@ -879,6 +907,43 @@ public sealed class LabyrinthExpressionCompiler
 
     /// <summary>True for a bare operand or an identifier chain <c>a.b</c> / <c>a?.b</c>
     /// (<c>?.</c> may lex as one token or as <c>? .</c>).</summary>
+    /// <summary>True for a member chain <c>operand ( (.|::|?.) ident )+</c> that
+    /// consumes all nodes — used for bare chains ("request.data") and assignment
+    /// left-hand sides ("$PSI.Arguments", "psi.Arguments").</summary>
+    private static bool IsMemberChain(IReadOnlyList<LabyrinthPatternNode> nodes)
+    {
+        if (nodes.Count < 3 || !IsOperand(nodes[0]))
+        {
+            return false;
+        }
+
+        var i = 1;
+        while (i < nodes.Count)
+        {
+            if (IsValue(nodes[i], ".") || IsValue(nodes[i], "::") || IsValue(nodes[i], "?."))
+            {
+                i++;
+            }
+            else if (IsValue(nodes[i], "?") && i + 1 < nodes.Count && IsValue(nodes[i + 1], "."))
+            {
+                i += 2;
+            }
+            else
+            {
+                return false;
+            }
+
+            if (i >= nodes.Count || !IsIdentifierLiteral(nodes[i]) || IsValue(nodes[i], "as"))
+            {
+                return false;
+            }
+
+            i++;
+        }
+
+        return true;
+    }
+
     private static bool IsReceiverChain(IReadOnlyList<LabyrinthPatternNode> nodes)
     {
         if (nodes.Count == 1)
@@ -1291,6 +1356,19 @@ public sealed class LabyrinthExpressionCompiler
         if (current.Count == 0)
         {
             return; // tolerate trailing commas / empty argument slots between ellipses
+        }
+
+        if (current.Count == 2
+            && current[0].Kind == LabyrinthPatternNodeKind.Metavariable
+            && current[1].Kind == LabyrinthPatternNodeKind.Ellipsis)
+        {
+            // "$ARGS..." trailing-ellipsis argument: keep as a metavariable arg
+            // followed by an ellipsis arg, so the prefix binds and the ellipsis
+            // swallows the rest (Minotaur#278 item 3).
+            args.Add(current[0]);
+            args.Add(current[1]);
+            current.Clear();
+            return;
         }
 
         if (current.Count > 1)
