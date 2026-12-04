@@ -95,7 +95,7 @@ public sealed class LabyrinthPatternParser : IDisposable
                      .Where(t =>
                      {
                          var type = t.Type.ToUpperInvariant();
-                         return !type.Contains("WS") && !type.Contains("COMMENT");
+                         return !type.Contains("WS") && !type.Contains("WHITESPACE") && !type.Contains("COMMENT");
                      }))
         {
             var kind = token.Type switch

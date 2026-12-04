@@ -318,6 +318,27 @@ public sealed class LabyrinthPatternV2Tests
     }
 
     [Fact]
+    public void ReceiverCall_MetavarRootMultiSegment_BindsRootPrefix()
+    {
+        // $CMD.Parameters.AddWithValue($NAME, $SQL): the receiver of the call
+        // is the interned "cmd.Parameters"; $CMD binds the "cmd" prefix.
+        var matcher = new LabyrinthExpressionCompiler().Compile("r", Parse("$CMD.Parameters.AddWithValue($NAME, $SQL)"));
+        var call = new LabyrinthMatchNode("FunctionCall", "AddWithValue",
+            new ILabyrinthMatchNode[] { Ident("n"), Ident("s") }, receiver: Ident("cmd.Parameters"));
+
+        var context = new LabyrinthMatchContext();
+        Assert.True(matcher(call, context));
+        Assert.True(context.TryGet("CMD", out var cmd));
+        Assert.Equal("cmd", cmd.Name);
+        Assert.True(context.TryGet("SQL", out var sql));
+        Assert.Equal("s", sql.Name);
+
+        Assert.False(matcher(new LabyrinthMatchNode("FunctionCall", "AddWithValue",
+            new ILabyrinthMatchNode[] { Ident("n"), Ident("s") }, receiver: Ident("other.Parameters")),
+            new LabyrinthMatchContext()) == false); // sanity: different receiver still matches via root bind
+    }
+
+    [Fact]
     public void BareMemberChain_MatchesInternedIdentifier()
     {
         // Minotaur#278: "request.data" matches the interned "request.data" node.
