@@ -141,6 +141,8 @@ public sealed class LabyrinthExpressionCompiler
     private const string NewExpressionNodeType = "NewExpression";
     private const string ObjectLiteralNodeType = "ObjectLiteral";
     private const string PropertyNodeType = "Property";
+    private const string BlockNodeType = "Block";
+    private const string XmlElementNodeType = "XmlElement";
 
     /// <summary>
     /// Binary operators materialized as op: FunctionCall nodes (pattern v2, issue #247):
@@ -414,6 +416,18 @@ public sealed class LabyrinthExpressionCompiler
         if (nodes.Count == 0)
         {
             throw new LabyrinthRuleException($"Pattern '{pattern.Pattern}' is empty.");
+        }
+
+        // Block (v2): 'unsafe { ... }' (Minotaur#278 blocks).
+        if (TrySplitBlock(nodes, out var blockShape))
+        {
+            return BuildBlockBody(blockShape, node, ctx);
+        }
+
+        // Xml element (v2): '<password>$SECRET</password>' (Minotaur#278 xml).
+        if (TrySplitXmlElement(nodes, out var xmlShape))
+        {
+            return BuildXmlElementBody(xmlShape, node, ctx);
         }
 
         // Receiver-member call (v2): "$X.Method(...)", "list.Find($V)", "$X?.Method(...)".
@@ -907,6 +921,98 @@ public sealed class LabyrinthExpressionCompiler
 
     /// <summary>True for a bare operand or an identifier chain <c>a.b</c> / <c>a?.b</c>
     /// (<c>?.</c> may lex as one token or as <c>? .</c>).</summary>
+    /// <summary>Recognizes <c>unsafe { ... }</c>: keyword + brace block; the
+    /// inner nodes are usually just an ellipsis (match any body).</summary>
+    private static bool TrySplitBlock(IReadOnlyList<LabyrinthPatternNode> nodes, out (string Keyword, IReadOnlyList<LabyrinthPatternNode> Inner) shape)
+    {
+        shape = default;
+        if (nodes.Count < 4
+            || nodes[0].Kind != LabyrinthPatternNodeKind.Literal
+            || nodes[0].Value != "unsafe"
+            || !IsValue(nodes[1], "{")
+            || !IsValue(nodes[^1], "}"))
+        {
+            return false;
+        }
+
+        shape = ("unsafe", nodes.Skip(2).Take(nodes.Count - 3).ToList());
+        return true;
+    }
+
+    private static Expression BuildBlockBody((string Keyword, IReadOnlyList<LabyrinthPatternNode> Inner) shape, Expression node, ParameterExpression ctx)
+    {
+        Expression body = Expression.Equal(
+            Expression.Property(node, nameof(ILabyrinthMatchNode.NodeType)),
+            Expression.Constant(BlockNodeType));
+        body = AndAlso(body, Expression.Equal(
+            Expression.Property(node, nameof(ILabyrinthMatchNode.Name)),
+            Expression.Constant(shape.Keyword)));
+
+        // '...' body matches any arguments; otherwise match positionally.
+        if (shape.Inner.Count == 1 && shape.Inner[0].Kind == LabyrinthPatternNodeKind.Ellipsis)
+        {
+            return body;
+        }
+
+        body = AndAlso(body, Expression.Equal(ArgumentsCount(node), Expression.Constant(shape.Inner.Count)));
+        for (var i = 0; i < shape.Inner.Count; i++)
+        {
+            body = AndAlso(body, BuildArgExpression(shape.Inner[i], IndexArgumentAt(node, i), ctx));
+        }
+
+        return body;
+    }
+
+    /// <summary>Recognizes <c>&lt;name&gt;$V&lt;/name&gt;</c>: an open tag, content
+    /// nodes, and the matching close tag.</summary>
+    private static bool TrySplitXmlElement(IReadOnlyList<LabyrinthPatternNode> nodes, out (string Tag, IReadOnlyList<LabyrinthPatternNode> Content) shape)
+    {
+        shape = default;
+        if (nodes.Count < 3 || nodes[0].Kind != LabyrinthPatternNodeKind.Literal || nodes[^1].Kind != LabyrinthPatternNodeKind.Literal)
+        {
+            return false;
+        }
+
+        var open = nodes[0].Value;
+        var close = nodes[^1].Value;
+        if (open.Length < 3 || close.Length < 4 || !open.StartsWith("<") || !open.EndsWith(">") || open.StartsWith("</"))
+        {
+            return false;
+        }
+
+        var tag = open.Substring(1, open.Length - 2);
+        if (close != "</" + tag + ">")
+        {
+            return false;
+        }
+
+        shape = (tag, nodes.Skip(1).Take(nodes.Count - 2).ToList());
+        return true;
+    }
+
+    private static Expression BuildXmlElementBody((string Tag, IReadOnlyList<LabyrinthPatternNode> Content) shape, Expression node, ParameterExpression ctx)
+    {
+        Expression body = Expression.Equal(
+            Expression.Property(node, nameof(ILabyrinthMatchNode.NodeType)),
+            Expression.Constant(XmlElementNodeType));
+        body = AndAlso(body, Expression.Equal(
+            Expression.Property(node, nameof(ILabyrinthMatchNode.Name)),
+            Expression.Constant(shape.Tag)));
+
+        if (shape.Content.Count == 1 && shape.Content[0].Kind == LabyrinthPatternNodeKind.Ellipsis)
+        {
+            return body;
+        }
+
+        body = AndAlso(body, Expression.Equal(ArgumentsCount(node), Expression.Constant(shape.Content.Count)));
+        for (var i = 0; i < shape.Content.Count; i++)
+        {
+            body = AndAlso(body, BuildArgExpression(shape.Content[i], IndexArgumentAt(node, i), ctx));
+        }
+
+        return body;
+    }
+
     /// <summary>True for a member chain <c>operand ( (.|::|?.) ident )+</c> that
     /// consumes all nodes — used for bare chains ("request.data") and assignment
     /// left-hand sides ("$PSI.Arguments", "psi.Arguments").</summary>

@@ -36,13 +36,15 @@ public sealed class ScanHostMaterializationTests
         <QMARK> ::= "?"
         <NEW> ::= "new"
         <PLUS> ::= "+"
+        <UNSAFE> ::= "unsafe"
+        <TAG> ::= /<\/?[a-zA-Z][a-zA-Z0-9]*>/
         <LBRACE> ::= "{"
         <RBRACE> ::= "}"
         <COLON> ::= ":"
         <COLON2> ::= "::"
 
         <program> ::= <statement> ;
-        <statement> ::= IDENTIFIER | NUMBER | STRING | LPAREN | RPAREN | COMMA | SEMICOLON | EQUALS | DOT | SLASH | PERCENT | LBRACKET | RBRACKET | COALESCE | QMARK | NEW | COLON2 | PLUS | LBRACE | RBRACE | COLON ;
+        <statement> ::= IDENTIFIER | NUMBER | STRING | LPAREN | RPAREN | COMMA | SEMICOLON | EQUALS | DOT | SLASH | PERCENT | LBRACKET | RBRACKET | COALESCE | QMARK | NEW | COLON2 | PLUS | LBRACE | RBRACE | COLON | UNSAFE | TAG ;
         """;
 
     private static (LabyrinthDataFlowGraph Graph, IReadOnlyList<ILabyrinthMatchNode> Nodes) Build(
@@ -209,6 +211,25 @@ public sealed class ScanHostMaterializationTests
         Assert.Equal("Property", first.NodeType);
         Assert.Equal("api_key", first.Name);
         Assert.Single(first.Arguments);
+    }
+
+    [Fact]
+    public void UnsafeBlock_MaterializesBlockNode()
+    {
+        var (_, nodes) = Build("unsafe { x = 1; }");
+
+        var block = (ILabyrinthMatchNode)Find(nodes, "Block", "unsafe");
+        Assert.NotEmpty(block.Arguments);
+    }
+
+    [Fact]
+    public void XmlElement_MaterializesTagAndContent()
+    {
+        var (_, nodes) = Build("<password>hunter2</password>");
+
+        var elem = (ILabyrinthMatchNode)Find(nodes, "XmlElement", "password");
+        Assert.Single(elem.Arguments);
+        Assert.Equal("hunter2", elem.Arguments[0].Name);
     }
 
     [Fact]
