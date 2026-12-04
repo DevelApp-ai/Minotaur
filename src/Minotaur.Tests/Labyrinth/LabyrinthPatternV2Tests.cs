@@ -272,6 +272,68 @@ public sealed class LabyrinthPatternV2Tests
         Assert.False(matcher(wrongObj, new LabyrinthMatchContext()));
     }
 
+    [Fact]
+    public void CallPattern_WhitespaceAfterCommas_IsIgnored()
+    {
+        // Minotaur#278: spaces inside the argument list must not become tokens
+        // ("  \"-c\"" nested-expression error in the go119 corpus signal).
+        var matcher = new LabyrinthExpressionCompiler().Compile("r", Parse("exec.Command(\"sh\", \"-c\", $CMD)"));
+        var call = new LabyrinthMatchNode("FunctionCall", "Command",
+            new ILabyrinthMatchNode[] { Ident("sh"), Ident("-c"), Ident("input") }, receiver: Ident("exec"));
+
+        var context = new LabyrinthMatchContext();
+        Assert.True(matcher(call, context));
+        Assert.True(context.TryGet("CMD", out var cmd));
+        Assert.Equal("input", cmd.Name);
+    }
+
+    [Fact]
+    public void BareMemberChain_MatchesInternedIdentifier()
+    {
+        // Minotaur#278: "request.data" matches the interned "request.data" node.
+        var matcher = new LabyrinthExpressionCompiler().Compile("r", Parse("request.data"));
+        Assert.True(matcher(Ident("request.data"), new LabyrinthMatchContext()));
+        Assert.False(matcher(Ident("request.form"), new LabyrinthMatchContext()));
+    }
+
+    [Fact]
+    public void Assignment_MemberChainLhs_LiteralAndMetavarRoot()
+    {
+        // "$PSI.Arguments = $ARGS" binds the receiver root and the rhs.
+        var matcher = new LabyrinthExpressionCompiler().Compile("r", Parse("$PSI.Arguments = $ARGS"));
+        var node = Assignment(Ident("psi.Arguments"), Ident("args"));
+
+        var context = new LabyrinthMatchContext();
+        Assert.True(matcher(node, context));
+        Assert.True(context.TryGet("PSI", out var psi));
+        Assert.Equal("psi", psi.Name);
+        Assert.True(context.TryGet("ARGS", out var args));
+        Assert.Equal("args", args.Name);
+        // metavar root binds any receiver, but the member suffix must match:
+        Assert.False(matcher(Assignment(Ident("psi.Other"), Ident("args")), new LabyrinthMatchContext()));
+
+        // Literal chain lhs: "psi.Arguments = $ARGS" compares the joined name.
+        var literal = new LabyrinthExpressionCompiler().Compile("r", Parse("psi.Arguments = $ARGS"));
+        Assert.True(literal(Assignment(Ident("psi.Arguments"), Ident("x")), new LabyrinthMatchContext()));
+        Assert.False(literal(Assignment(Ident("psi.Other"), Ident("x")), new LabyrinthMatchContext()));
+    }
+
+    [Fact]
+    public void CallPattern_TrailingEllipsisArg_BindsPrefixAndRest()
+    {
+        // "db.Query($SQL, $ARGS...)": $SQL binds arg0, $ARGS arg1, ellipsis the rest.
+        var matcher = new LabyrinthExpressionCompiler().Compile("r", Parse("db.Query($SQL, $ARGS...)"));
+        var call = new LabyrinthMatchNode("FunctionCall", "Query",
+            new ILabyrinthMatchNode[] { Ident("q"), Ident("a"), Ident("b") }, receiver: Ident("db"));
+
+        var context = new LabyrinthMatchContext();
+        Assert.True(matcher(call, context));
+        Assert.True(context.TryGet("SQL", out var sql));
+        Assert.Equal("q", sql.Name);
+        Assert.True(context.TryGet("ARGS", out var rest));
+        Assert.Equal("a", rest.Name);
+    }
+
     // ---------------------------------------------------------------------
     // Receiver-member call patterns: $X.Method(...)
     // ---------------------------------------------------------------------

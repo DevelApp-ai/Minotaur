@@ -87,7 +87,16 @@ public sealed class LabyrinthPatternParser : IDisposable
         }
 
         var nodes = new List<LabyrinthPatternNode>(result.Tokens.Count);
-        foreach (var token in LabyrinthTokenTiling.Resolve(result.Tokens))
+        // Drop whitespace/comment tokens exactly like ScanHost.BuildGraph does:
+        // without this, a space after a comma lands inside the argument list
+        // ("exec.Command(\"sh\", \"-c\", $CMD)") and trips the single-token
+        // argument check (Minotaur#278).
+        foreach (var token in LabyrinthTokenTiling.Resolve(result.Tokens)
+                     .Where(t =>
+                     {
+                         var type = t.Type.ToUpperInvariant();
+                         return !type.Contains("WS") && !type.Contains("COMMENT");
+                     }))
         {
             var kind = token.Type switch
             {
