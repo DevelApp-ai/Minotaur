@@ -1526,24 +1526,3 @@ public sealed class LabyrinthExpressionCompiler
             else if (depth == 0 && (node.TokenType == "EQUALS" || IsValue(node, "=")))
             {
                 return i;
-            }
-        }
-
-        return -1;
-    }
-
-    private static Expression EqualName(Expression argNode, string name) => Expression.Equal(
-        Expression.Property(argNode, nameof(ILabyrinthMatchNode.Name)),
-        Expression.Constant(name, typeof(string)));
-
-    private static Expression ArgumentsCount(Expression node) => Expression.Property(
-        Expression.Property(node, nameof(ILabyrinthMatchNode.Arguments)), CountProperty);
-
-    private static Expression IndexArgumentAt(Expression node, int index) => Expression.Property(
-        Expression.Property(node, nameof(ILabyrinthMatchNode.Arguments)), ItemProperty, Expression.Constant(index));
-
-    private static Expression IndexArgumentAt(Expression node, Expression index) => Expression.Property(
-        Expression.Property(node, nameof(ILabyrinthMatchNode.Arguments)), ItemProperty, index);
-
-    private static Expression AndAlso(Expression left, Expression right) => Expression.AndAlso(left, right);
-}
