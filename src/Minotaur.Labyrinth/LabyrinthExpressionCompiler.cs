@@ -871,9 +871,13 @@ public sealed class LabyrinthExpressionCompiler
             return false;
         }
 
-        // Multi-segment chains need a literal root (a metavariable root only
-        // works for the single-segment v2 shape $X.Method(...)).
-        if (segments.Count > 1 && newRoot is null && receiver?.Kind != LabyrinthPatternNodeKind.Literal)
+        // Multi-segment chains with a metavariable root are allowed when every
+        // prefix segment is argument-less ($CMD.Parameters.AddWithValue(...)):
+        // the receiver is the interned "cmd.Parameters" and the root binds its
+        // prefix via TryBindMemberRoot. Prefix segments with args need a
+        // literal root (a.b().c()).
+        if (segments.Count > 1 && newRoot is null && receiver?.Kind != LabyrinthPatternNodeKind.Literal
+            && segments.Take(segments.Count - 1).Any(sg => sg.HasArgs))
         {
             return false;
         }
@@ -1325,9 +1329,20 @@ public sealed class LabyrinthExpressionCompiler
             return Expression.Constant(false); // new X().a.b() without an intermediate call: unsupported
         }
 
-        var names = new List<string> { root.Value };
-        names.AddRange(prefix.Where(sg => !sg.HasArgs).Select(sg => sg.Name));
-        return EqualName(receiver, string.Join(".", names));
+        var names = prefix.Where(sg => !sg.HasArgs).Select(sg => sg.Name).ToList();
+        if (root.Kind == LabyrinthPatternNodeKind.Metavariable)
+        {
+            // $CMD.Parameters.AddWithValue(...): bind the root to the receiver
+            // prefix of the interned "cmd.Parameters" name.
+            var suffix = names.Count > 0 ? "." + string.Join(".", names) : string.Empty;
+            return Expression.Call(
+                ctx, TryBindMemberRootMethod,
+                Expression.Constant(root.MetavariableName), Expression.Constant(suffix), receiver);
+        }
+
+        var all = new List<string> { root.Value };
+        all.AddRange(names);
+        return EqualName(receiver, string.Join(".", all));
     }
 
     /// <summary>
@@ -1511,24 +1526,3 @@ public sealed class LabyrinthExpressionCompiler
             else if (depth == 0 && (node.TokenType == "EQUALS" || IsValue(node, "=")))
             {
                 return i;
-            }
-        }
-
-        return -1;
-    }
-
-    private static Expression EqualName(Expression argNode, string name) => Expression.Equal(
-        Expression.Property(argNode, nameof(ILabyrinthMatchNode.Name)),
-        Expression.Constant(name, typeof(string)));
-
-    private static Expression ArgumentsCount(Expression node) => Expression.Property(
-        Expression.Property(node, nameof(ILabyrinthMatchNode.Arguments)), CountProperty);
-
-    private static Expression IndexArgumentAt(Expression node, int index) => Expression.Property(
-        Expression.Property(node, nameof(ILabyrinthMatchNode.Arguments)), ItemProperty, Expression.Constant(index));
-
-    private static Expression IndexArgumentAt(Expression node, Expression index) => Expression.Property(
-        Expression.Property(node, nameof(ILabyrinthMatchNode.Arguments)), ItemProperty, index);
-
-    private static Expression AndAlso(Expression left, Expression right) => Expression.AndAlso(left, right);
-}
