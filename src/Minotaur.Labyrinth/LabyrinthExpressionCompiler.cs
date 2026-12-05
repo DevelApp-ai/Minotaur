@@ -609,14 +609,14 @@ public sealed class LabyrinthExpressionCompiler
 
         Expression body = Expression.Constant(true);
 
-        var firstEllipsis = args.FindIndex(a => a.Kind == LabyrinthPatternNodeKind.Ellipsis);
+        var firstEllipsis = args.FindIndex(a => a.Count == 1 && a[0].Kind == LabyrinthPatternNodeKind.Ellipsis);
         if (firstEllipsis < 0)
         {
             // Fixed arity: count must match exactly, then match positionally.
             body = AndAlso(body, Expression.Equal(ArgumentsCount(callNode), Expression.Constant(args.Count)));
             for (var i = 0; i < args.Count; i++)
             {
-                body = AndAlso(body, BuildArgExpression(args[i], IndexArgumentAt(callNode, i), ctx));
+                body = AndAlso(body, BuildArgGroup(args[i], IndexArgumentAt(callNode, i), ctx));
             }
 
             return body;
@@ -624,10 +624,10 @@ public sealed class LabyrinthExpressionCompiler
 
         // Ellipsis present: prefix before the first ellipsis, suffix after the
         // last; argument nodes strictly between the ellipses bind via Any(...).
-        var lastEllipsis = args.FindLastIndex(a => a.Kind == LabyrinthPatternNodeKind.Ellipsis);
+        var lastEllipsis = args.FindLastIndex(a => a.Count == 1 && a[0].Kind == LabyrinthPatternNodeKind.Ellipsis);
         var prefix = args.Take(firstEllipsis).ToList();
         var middle = args.Skip(firstEllipsis + 1).Take(lastEllipsis - firstEllipsis - 1)
-            .Where(a => a.Kind != LabyrinthPatternNodeKind.Ellipsis).ToList();
+            .Where(a => !(a.Count == 1 && a[0].Kind == LabyrinthPatternNodeKind.Ellipsis)).ToList();
         var suffix = args.Skip(lastEllipsis + 1).ToList();
 
         var minimum = prefix.Count + suffix.Count + (middle.Count > 0 ? middle.Count : 0);
@@ -635,12 +635,12 @@ public sealed class LabyrinthExpressionCompiler
 
         for (var i = 0; i < prefix.Count; i++)
         {
-            body = AndAlso(body, BuildArgExpression(prefix[i], IndexArgumentAt(callNode, i), ctx));
+            body = AndAlso(body, BuildArgGroup(prefix[i], IndexArgumentAt(callNode, i), ctx));
         }
 
         for (var i = 0; i < suffix.Count; i++)
         {
-            body = AndAlso(body, BuildArgExpression(
+            body = AndAlso(body, BuildArgGroup(
                 suffix[i],
                 IndexArgumentAt(callNode, Expression.Subtract(ArgumentsCount(callNode), Expression.Constant(suffix.Count - i))),
                 ctx));
@@ -654,10 +654,10 @@ public sealed class LabyrinthExpressionCompiler
         // the Any(...) term; the first candidate that matches (and binds)
         // wins, and the traversal layer (#103) drives candidate-specific
         // bindings.
-        if (middle.Count == 1 && middle[0].Kind == LabyrinthPatternNodeKind.Metavariable)
+        if (middle.Count == 1 && middle[0].Count == 1 && middle[0][0].Kind == LabyrinthPatternNodeKind.Metavariable)
         {
             return AndAlso(body, BuildArgExpression(
-                middle[0],
+                middle[0][0],
                 IndexArgumentAt(callNode, prefix.Count),
                 ctx));
         }
@@ -665,7 +665,7 @@ public sealed class LabyrinthExpressionCompiler
         if (middle.Count > 0)
         {
             var candidate = Expression.Parameter(typeof(ILabyrinthMatchNode), "candidate");
-            Expression middleBody = middle.Select(a => BuildArgExpression(a, candidate, ctx))
+            Expression middleBody = middle.Select(a => BuildArgGroup(a, candidate, ctx))
                 .Aggregate(Expression.OrElse);
             var anyCall = Expression.Call(
                 typeof(Enumerable),
@@ -822,7 +822,8 @@ public sealed class LabyrinthExpressionCompiler
                 break;
             }
 
-            if (i >= nodes.Count || !IsIdentifierLiteral(nodes[i]) || IsValue(nodes[i], "as"))
+            if (i >= nodes.Count || IsValue(nodes[i], "as")
+                || (!IsIdentifierLiteral(nodes[i]) && !IsValue(nodes[i], "new")))
             {
                 return false;
             }
@@ -1115,7 +1116,8 @@ public sealed class LabyrinthExpressionCompiler
                 return false;
             }
 
-            var key = group[0].TokenType == "STRING" ? group[0].Value.Trim('"') : group[0].Value;
+            var rawKey = group[0].Value;
+            var key = rawKey.Length >= 2 && rawKey.StartsWith("\"") && rawKey.EndsWith("\"") ? rawKey.Trim('"') : rawKey;
             pairs.Add((key, group[2]));
         }
 
@@ -1420,6 +1422,23 @@ public sealed class LabyrinthExpressionCompiler
         return EqualName(operandNode, LiteralText(operand));
     }
 
+    /// <summary>Matches one argument slot: a single-token group via
+    /// <see cref="BuildArgExpression"/>, or a multi-token group as a nested
+    /// sub-pattern (Minotaur#278 nested arguments).</summary>
+    private static Expression BuildArgGroup(IReadOnlyList<LabyrinthPatternNode> group, Expression argNode, ParameterExpression ctx)
+    {
+        if (group.Count == 1)
+        {
+            return BuildArgExpression(group[0], argNode, ctx);
+        }
+
+        var sub = Expression.Parameter(typeof(ILabyrinthMatchNode), "arg");
+        return Expression.Block(
+            new[] { sub },
+            Expression.Assign(sub, argNode),
+            BuildBody(new LabyrinthPatternAst(string.Join(" ", group.Select(n => n.Value)), group), sub, ctx));
+    }
+
     private static Expression BuildArgExpression(LabyrinthPatternNode arg, Expression argNode, ParameterExpression ctx)
     {
         return arg.Kind switch
@@ -1439,9 +1458,9 @@ public sealed class LabyrinthExpressionCompiler
         return literal.TokenType == "STRING" ? literal.Value.Trim('"') : literal.Value;
     }
 
-    private static List<LabyrinthPatternNode> SplitArguments(IReadOnlyList<LabyrinthPatternNode> argNodes)
+    private static List<IReadOnlyList<LabyrinthPatternNode>> SplitArguments(IReadOnlyList<LabyrinthPatternNode> argNodes)
     {
-        var args = new List<LabyrinthPatternNode>();
+        var args = new List<IReadOnlyList<LabyrinthPatternNode>>();
         var current = new List<LabyrinthPatternNode>();
         var depth = 0;
 
@@ -1472,7 +1491,7 @@ public sealed class LabyrinthExpressionCompiler
         return args;
     }
 
-    private static void AddCurrent(List<LabyrinthPatternNode> args, List<LabyrinthPatternNode> current)
+    private static void AddCurrent(List<IReadOnlyList<LabyrinthPatternNode>> args, List<LabyrinthPatternNode> current)
     {
         if (current.Count == 0)
         {
@@ -1486,20 +1505,15 @@ public sealed class LabyrinthExpressionCompiler
             // "$ARGS..." trailing-ellipsis argument: keep as a metavariable arg
             // followed by an ellipsis arg, so the prefix binds and the ellipsis
             // swallows the rest (Minotaur#278 item 3).
-            args.Add(current[0]);
-            args.Add(current[1]);
+            args.Add(new[] { current[0] });
+            args.Add(new[] { current[1] });
             current.Clear();
             return;
         }
 
-        if (current.Count > 1)
-        {
-            throw new LabyrinthRuleException(
-                $"Argument '{string.Join(" ", current.Select(n => n.Value))}' is a nested expression; " +
-                "only single-token arguments are supported by expression compilation.");
-        }
-
-        args.Add(current[0]);
+        // Multi-token argument: kept as a group and compiled as a nested
+        // sub-pattern (Minotaur#278 nested arguments, e.g. f(a.b[$X])).
+        args.Add(current.ToArray());
         current.Clear();
     }
 
