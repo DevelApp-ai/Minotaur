@@ -439,24 +439,10 @@ public static class ScanHost
         IReadOnlyList<string> parts, string source, string filePath,
         Dictionary<string, SourceMatchNode> intern, List<SourceMatchNode> all, int position)
     {
-        if (parts.Count == 1)
-        {
-            return Intern(parts, source, filePath, intern, all, position);
-        }
-
-        var sequence = new List<ILabyrinthMatchNode>();
-        for (var k = 0; k < parts.Count; k++)
-        {
-            sequence.Add(Intern(new[] { parts[k] }, source, filePath, intern, all, position));
-            if (k < parts.Count - 1)
-            {
-                var dot = new SourceMatchNode("DOT", ".", Array.Empty<ILabyrinthMatchNode>(), filePath, position, source);
-                all.Add(dot);
-                sequence.Add(dot);
-            }
-        }
-
-        return new SourceMatchNode("Expression", null, sequence, filePath, position, source);
+        // Member-chain LHS (el.innerHTML = ...) interns to a single dot-joined
+        // identifier node ("el.innerHTML"), matching the pattern side's
+        // member-chain LHS (EqualName / TryBindMemberRoot) (Minotaur#278).
+        return Intern(parts, source, filePath, intern, all, position);
     }
 
     /// <summary>Parses a comma-separated argument list up to and including the

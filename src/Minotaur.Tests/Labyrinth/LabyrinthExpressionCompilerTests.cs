@@ -248,10 +248,26 @@ public sealed class LabyrinthExpressionCompilerTests
     {
         var compiler = new LabyrinthExpressionCompiler();
 
-        // Nested call as an argument is beyond the v1 shapes.
+        // Two adjacent operands without an operator are not a shape.
         var ex = Assert.Throws<LabyrinthRuleException>(
-            () => compiler.Compile("r", Parse("Outer(Inner($DATA))")));
-        Assert.Contains("nested", ex.Message);
+            () => compiler.Compile("r", Parse("Outer($A $B)")));
+        Assert.Contains("unsupported", ex.Message);
+    }
+
+    [Fact]
+    public void Compile_NestedCallArg_Supported()
+    {
+        // Nested argument patterns compile as sub-patterns (Minotaur#278):
+        // Outer(Inner($DATA)) matches Outer(Inner(x)) binding $DATA.
+        var compiler = new LabyrinthExpressionCompiler();
+        var matcher = compiler.Compile("r", Parse("Outer(Inner($DATA))"));
+        var inner = new LabyrinthMatchNode("FunctionCall", "Inner", new ILabyrinthMatchNode[] { Ident("x") });
+        var outer = new LabyrinthMatchNode("FunctionCall", "Outer", new ILabyrinthMatchNode[] { inner });
+
+        var context = new LabyrinthMatchContext();
+        Assert.True(matcher(outer, context));
+        Assert.True(context.TryGet("DATA", out var bound));
+        Assert.Equal("x", bound.Name);
     }
 
     // ---------------------------------------------------------------------
