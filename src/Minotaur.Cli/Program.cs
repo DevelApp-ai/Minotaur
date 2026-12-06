@@ -64,7 +64,7 @@ public static class Program
         return command switch
         {
             "scan" => Scan(options),
-            "verify-corpus" => CorpusVerifier.Verify(Required(options, "rules"), Required(options, "tests")),
+            "verify-corpus" => CorpusVerifier.Verify(Required(options, "rules"), Required(options, "tests"), options.TryGetValue("json", out var jsonPath) ? jsonPath : null),
             "pack" => Pack(options),
             "grammars" => ListGrammars(),
             _ => Usage(),
@@ -262,7 +262,7 @@ public static class Program
             Usage:
               minotaur labyrinth scan --rules <dir|pack> --grammar <name> --src <file|dir>
                   [--ext .cs,.py] [--sarif out.sarif] [--baseline b.json] [--write-baseline b.json]
-              minotaur labyrinth verify-corpus --rules <dir|pack> --tests <dir>
+              minotaur labyrinth verify-corpus --rules <dir|pack> --tests <dir> [--json report.json]
               minotaur labyrinth pack build --rules <dir> --grammar <name> --out <file> [--id <packId>]
               minotaur labyrinth grammars
 
