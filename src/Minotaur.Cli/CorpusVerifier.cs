@@ -22,7 +22,13 @@ public static class CorpusVerifier
     /// so one pathological input cannot stall the whole corpus run for hours.</summary>
     private static readonly TimeSpan CaseTimeout = TimeSpan.FromSeconds(120);
 
-    public static int Verify(string rulesRoot, string testsRoot)
+    /// <summary>One corpus case's measured result, serialized into the
+    /// <c>--json</c> report (Minotaur#246 LAB track: reproducible per-rule
+    /// findings + analysis-cost numbers for the articles).</summary>
+    private sealed record CorpusCaseResult(
+        string Case, string Status, string? Error, double DurationMs);
+
+    public static int Verify(string rulesRoot, string testsRoot, string? jsonReportPath = null)
     {
         var grammarsRoot = ScanHost.FindGrammarsRoot();
 
@@ -50,6 +56,8 @@ public static class CorpusVerifier
 
         var cases = 0;
         var failures = 0;
+        var results = new List<CorpusCaseResult>();
+        var totalSw = System.Diagnostics.Stopwatch.StartNew();
         foreach (var grammarDir in Directory.GetDirectories(testsRoot).OrderBy(d => d, StringComparer.Ordinal))
         {
             var grammarDirName = Path.GetFileName(grammarDir);
@@ -59,6 +67,9 @@ public static class CorpusVerifier
                 var ruleId = Path.GetFileName(caseDir);
                 var label = $"{grammarDirName}/{ruleId}";
                 Console.WriteLine($"RUN {label}");
+                var caseSw = System.Diagnostics.Stopwatch.StartNew();
+                string? caseError = null;
+                var caseOk = false;
                 try
                 {
                     // LongRunning: the abandoned task (on timeout) keeps its own
@@ -69,38 +80,62 @@ public static class CorpusVerifier
                     if (!task.Wait(CaseTimeout))
                     {
                         failures++;
+                        caseError = $"timeout after {(int)CaseTimeout.TotalSeconds}s";
                         Console.WriteLine(
                             $"FAIL {label}: timeout after {(int)CaseTimeout.TotalSeconds}s " +
                             "(engine hang suspected — see DevelApp-ai/Minotaur#246)");
-                        continue;
                     }
-
-                    if (!task.Result)
+                    else if (!task.Result)
                     {
                         failures++;
+                        caseError = "expected findings not produced";
                         Console.WriteLine($"FAIL {label}");
                     }
                     else
                     {
+                        caseOk = true;
                         Console.WriteLine($"PASS {label}");
                     }
                 }
                 catch (AggregateException agg) when (agg.InnerException is not null)
                 {
                     failures++;
+                    caseError = agg.InnerException.Message;
                     Console.WriteLine($"FAIL {label}: {agg.InnerException.Message}");
                 }
                 catch (Exception ex)
                 {
                     failures++;
+                    caseError = ex.Message;
                     Console.WriteLine($"FAIL {label}: {ex.Message}");
                 }
+
+                caseSw.Stop();
+                results.Add(new CorpusCaseResult(
+                    label, caseOk ? "pass" : "fail", caseError, caseSw.Elapsed.TotalMilliseconds));
             }
         }
 
+        totalSw.Stop();
         Console.WriteLine(failures == 0
             ? $"OK: {cases} corpus case(s) pass."
             : $"FAILED: {failures} of {cases} corpus case(s) failed.");
+
+        if (jsonReportPath is not null)
+        {
+            var report = new
+            {
+                tool = "minotaur labyrinth verify-corpus",
+                cases,
+                failures,
+                totalDurationMs = totalSw.Elapsed.TotalMilliseconds,
+                results,
+            };
+            var json = JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true });
+            File.WriteAllText(jsonReportPath, json);
+            Console.WriteLine($"labyrinth: wrote JSON report to {jsonReportPath}");
+        }
+
         return failures == 0 ? LabyrinthExitCodes.Success : LabyrinthExitCodes.Findings;
     }
 
