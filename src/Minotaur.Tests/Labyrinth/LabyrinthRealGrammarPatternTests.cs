@@ -196,4 +196,16 @@ public sealed class LabyrinthRealGrammarPatternTests
         Assert.True(any, "a compiled rule sink must match loads with $DATA pre-seeded");
     }
 
+
+    [Fact]
+    public void Xml_ElementContent_Matches()
+    {
+        // Minotaur#278 xml: '<password>$SECRET</password>' (lx_open_tag /
+        // lx_close_tag tokens from Minotaur-Grammars#313).
+        AssertPatternMatches(
+            "xml",
+            "<password>$SECRET</password>",
+            "<config><password>hunter2</password></config>",
+            "vulnerable.xml");
+    }
 }
