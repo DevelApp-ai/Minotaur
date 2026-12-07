@@ -137,4 +137,63 @@ public sealed class LabyrinthRealGrammarPatternTests
             "public class UserController\n{\n    public void GetUser()\n    {\n        string data;\n        data = Request.Query[\"id\"];\n        string sql;\n        sql = \"SELECT * FROM users WHERE id = \" + data;\n        cmd.CommandText = sql;\n        cmd.ExecuteNonQuery();\n    }\n}\n",
             "vulnerable.cs");
     }
+
+    // NOTE: the full taint traversal for python-pickle (source request.args[$DATA]
+    // feeding pickle.loads(...) directly) still yields no finding in
+    // LabyrinthTaintEngine even though source/sink matchers both match and
+    // unify — tracked as a remaining engine-level gap under Minotaur#278/#246.
+
+    [Fact]
+    public void Python311_IndexSourcePattern_Matches()
+    {
+        AssertPatternMatches(
+            "python311",
+            "request.args[$DATA]",
+            "import pickle\nfrom flask import request\n\ndef upload():\n    return pickle.loads(request.args[\"payload\"])\n",
+            "vulnerable.py");
+    }
+
+    [Fact]
+    public void Python311_MirroredSink_UnifiesWithSourceBinding()
+    {
+        // Pinpoint: the mirrored sink pattern must match the loads node when
+        // $DATA is pre-seeded with the source's binding (the index node).
+        var (grammarContent, grammarName) = LoadTarget("python311");
+        using var parser = new LabyrinthPatternParser(grammarContent, grammarName);
+        var source = "import pickle\nfrom flask import request\n\ndef upload():\n    return pickle.loads(request.args[\"payload\"])\n";
+        var graph = ScanHost.BuildGraph(source, "vulnerable.py", grammarContent, grammarName, out var nodes);
+        var index = nodes.First(n => n.NodeType == "IndexAccess");
+        var loads = nodes.First(n => n.NodeType == "FunctionCall" && n.Name == "loads");
+        var payload = index.Arguments[0];
+
+        var sinkMatcher = new LabyrinthExpressionCompiler().Compile("sink-test", parser.ParsePattern("pickle.loads(request.args[$DATA])"));
+        var ctx = new LabyrinthMatchContext();
+        Assert.True(ctx.TryBind("DATA", payload));
+        Assert.True(sinkMatcher(loads, ctx), "mirrored sink must match loads with $DATA pre-seeded");
+    }
+
+    [Fact]
+    public void Python311_CompiledRuleSink_UnifiesWithSourceBinding()
+    {
+        // Pinpoint deeper: the matcher produced by LabyrinthExpressionCompiler.CompileRule
+        // (the path the taint engine uses) must also match loads with $DATA pre-seeded.
+        var (grammarContent, grammarName) = LoadTarget("python311");
+        using var parser = new LabyrinthPatternParser(grammarContent, grammarName);
+        var rule = TaintRule("pickle", new[] { "request.data", "request.args[$DATA]" },
+            new[] { "pickle.loads($DATA)", "pickle.loads(request.args[$DATA])" });
+        var compiled = LabyrinthRuleCompiler.Compile(rule, parser);
+        var matchers = new LabyrinthExpressionCompiler().CompileRule(compiled);
+
+        var source = "import pickle\nfrom flask import request\n\ndef upload():\n    return pickle.loads(request.args[\"payload\"])\n";
+        ScanHost.BuildGraph(source, "vulnerable.py", grammarContent, grammarName, out var nodes);
+        var index = nodes.First(n => n.NodeType == "IndexAccess");
+        var loads = nodes.First(n => n.NodeType == "FunctionCall" && n.Name == "loads");
+
+        var ctx = new LabyrinthMatchContext();
+        Assert.True(ctx.TryBind("DATA", index.Arguments[0]));
+        var any = matchers.Sinks.Any(m => m(loads, ctx));
+        _output.WriteLine($"sink matchers: {matchers.Sinks.Count}, any={any}");
+        Assert.True(any, "a compiled rule sink must match loads with $DATA pre-seeded");
+    }
+
 }
