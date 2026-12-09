@@ -1,0 +1,111 @@
+name: release-cli
+
+# Publishes the Minotaur CLI (src/Minotaur.Cli: `labyrinth scan`,
+# `verify-corpus`, `pack`, `grammars`) as a self-contained single-file
+# win-x64 binary, bundled with the Labyrinth rule packs + corpus from
+# Minotaur-Labyrinth@main. Build-only lane: no source files are changed.
+#
+# Triggers:
+#   push of this file to main  -> one run, zip uploaded as a run artifact
+#   workflow_dispatch          -> manual run, zip uploaded as a run artifact
+#   release published          -> zip also attached to the release as an asset
+
+on:
+  push:
+    branches: [ main ]
+    paths: [ '.github/workflows/release-cli.yml' ]
+  workflow_dispatch:
+  release:
+    types: [ published ]
+
+permissions:
+  contents: write   # attach asset on release
+  packages: read    # org feed restore
+
+env:
+  DOTNET_VERSION: '8.0.x'
+
+jobs:
+  publish-win-x64:
+    runs-on: windows-latest
+    env:
+      NUGET_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Publish Minotaur.Cli (win-x64, self-contained, single file)
+        run: |
+          dotnet publish src/Minotaur.Cli/Minotaur.Cli.csproj `
+            --configuration Release `
+            --runtime win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:AssemblyName=minotaur `
+            -o publish/win-x64
+
+      - name: Ensure Grammars are next to the binary
+        shell: pwsh
+        run: |
+          if (-not (Test-Path publish/win-x64/Grammars)) {
+            Copy-Item -Recurse src/Minotaur.Labyrinth/Grammars publish/win-x64/Grammars
+          }
+
+      - name: Bundle Labyrinth rules + corpus (Minotaur-Labyrinth@main)
+        shell: pwsh
+        run: |
+          curl -L https://codeload.github.com/DevelApp-ai/Minotaur-Labyrinth/tar.gz/refs/heads/main -o lab.tar.gz
+          tar -xzf lab.tar.gz
+          Copy-Item -Recurse DevelApp-ai-Minotaur-Labyrinth-main/rules publish/win-x64/rules
+          Copy-Item -Recurse DevelApp-ai-Minotaur-Labyrinth-main/tests publish/win-x64/tests
+
+      - name: Write package README
+        shell: pwsh
+        run: |
+          $sha = '${{ github.sha }}'
+          $lines = @(
+            '# minotaur (win-x64, self-contained single file)',
+            "# Built from DevelApp-ai/Minotaur@$sha by the release-cli workflow.",
+            '# No .NET install needed on the target machine.',
+            '#',
+            '# Usage:',
+            '#   minotaur.exe labyrinth grammars',
+            '#   minotaur.exe labyrinth scan --rules rules/csharp10 --grammar csharp10 --src <file|dir> [--sarif out.sarif]',
+            '#   minotaur.exe labyrinth verify-corpus --rules rules/csharp10 --tests tests/csharp10',
+            '#   minotaur.exe labyrinth pack build --rules rules/csharp10 --grammar csharp10 --out csharp10.labyrinthpack',
+            '#     (then: scan --rules csharp10.labyrinthpack ...)',
+            '#',
+            '# Grammars ship next to the exe under Grammars/ (downloaded at build time',
+            '# from DevelApp-ai/Minotaur-Grammars@main).'
+          )
+          $lines | Out-File -Encoding utf8 publish/win-x64/README.txt
+
+      - name: Smoke-test the binary on the runner
+        shell: pwsh
+        run: |
+          cd publish/win-x64
+          ./minotaur.exe labyrinth verify-corpus --rules rules/csharp10 --tests tests/csharp10
+          if ($LASTEXITCODE -ne 0) { throw "verify-corpus failed with exit $LASTEXITCODE" }
+
+      - name: Zip the package
+        shell: pwsh
+        run: |
+          Compress-Archive -Path publish/win-x64/* -DestinationPath minotaur-win-x64.zip -CompressionLevel Optimal
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: minotaur-${{ github.ref_name }}-win-x64
+          path: minotaur-win-x64.zip
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Attach to release
+        if: ${{ github.event_name == 'release' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          files: minotaur-win-x64.zip
