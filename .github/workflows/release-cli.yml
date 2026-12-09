@@ -24,6 +24,8 @@ permissions:
 
 env:
   DOTNET_VERSION: '8.0.x'
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
 
 jobs:
   publish-win-x64:
@@ -37,16 +39,24 @@ jobs:
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
-      - name: Publish Minotaur.Cli (win-x64, self-contained, single file)
+      - name: Restore (with NU1301 retry guard)
+        shell: bash
         run: |
-          dotnet publish src/Minotaur.Cli/Minotaur.Cli.csproj `
-            --configuration Release `
-            --runtime win-x64 `
-            --self-contained true `
-            -p:PublishSingleFile=true `
-            -p:IncludeNativeLibrariesForSelfExtract=true `
-            -p:AssemblyName=minotaur `
-            -o publish/win-x64
+          dotnet restore src/Minotaur.Cli/Minotaur.Cli.csproj -r win-x64 \
+            || (sleep 20 && dotnet restore src/Minotaur.Cli/Minotaur.Cli.csproj -r win-x64) \
+            || (sleep 40 && dotnet restore src/Minotaur.Cli/Minotaur.Cli.csproj -r win-x64)
+
+      - name: Publish Minotaur.Cli (win-x64, self-contained, single file)
+        shell: bash
+        run: |
+          set -o pipefail
+          dotnet publish src/Minotaur.Cli/Minotaur.Cli.csproj -c Release -r win-x64 --self-contained true --no-restore -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish/win-x64 2>&1 | tee publish.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then tail -60 publish.log | sed 's/^/::error::/'; exit "$rc"; fi
+
+      - name: Rename binary to minotaur.exe
+        shell: pwsh
+        run: Rename-Item publish/win-x64/Minotaur.Cli.exe publish/win-x64/minotaur.exe
 
       - name: Ensure Grammars are next to the binary
         shell: pwsh
@@ -93,8 +103,7 @@ jobs:
 
       - name: Zip the package
         shell: pwsh
-        run: |
-          Compress-Archive -Path publish/win-x64/* -DestinationPath minotaur-win-x64.zip -CompressionLevel Optimal
+        run: Compress-Archive -Path publish/win-x64/* -DestinationPath minotaur-win-x64.zip -CompressionLevel Optimal
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
