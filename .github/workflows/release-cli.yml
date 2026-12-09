@@ -55,55 +55,55 @@ jobs:
           if [ "$rc" -ne 0 ]; then tail -60 publish.log | sed 's/^/::error::/'; exit "$rc"; fi
 
       - name: Rename binary to minotaur.exe
-        shell: pwsh
-        run: Rename-Item publish/win-x64/Minotaur.Cli.exe publish/win-x64/minotaur.exe
+        shell: bash
+        run: |
+          ls -la publish/win-x64
+          mv publish/win-x64/Minotaur.Cli.exe publish/win-x64/minotaur.exe
 
       - name: Ensure Grammars are next to the binary
-        shell: pwsh
+        shell: bash
         run: |
-          if (-not (Test-Path publish/win-x64/Grammars)) {
-            Copy-Item -Recurse src/Minotaur.Labyrinth/Grammars publish/win-x64/Grammars
-          }
+          if [ ! -d publish/win-x64/Grammars ]; then
+            cp -r src/Minotaur.Labyrinth/Grammars publish/win-x64/Grammars
+          fi
 
       - name: Bundle Labyrinth rules + corpus (Minotaur-Labyrinth@main)
-        shell: pwsh
+        shell: bash
         run: |
           curl -L https://codeload.github.com/DevelApp-ai/Minotaur-Labyrinth/tar.gz/refs/heads/main -o lab.tar.gz
           tar -xzf lab.tar.gz
-          Copy-Item -Recurse DevelApp-ai-Minotaur-Labyrinth-main/rules publish/win-x64/rules
-          Copy-Item -Recurse DevelApp-ai-Minotaur-Labyrinth-main/tests publish/win-x64/tests
+          cp -r DevelApp-ai-Minotaur-Labyrinth-main/rules publish/win-x64/rules
+          cp -r DevelApp-ai-Minotaur-Labyrinth-main/tests publish/win-x64/tests
 
       - name: Write package README
-        shell: pwsh
+        shell: bash
         run: |
-          $sha = '${{ github.sha }}'
-          $lines = @(
-            '# minotaur (win-x64, self-contained single file)',
-            "# Built from DevelApp-ai/Minotaur@$sha by the release-cli workflow.",
-            '# No .NET install needed on the target machine.',
-            '#',
-            '# Usage:',
-            '#   minotaur.exe labyrinth grammars',
-            '#   minotaur.exe labyrinth scan --rules rules/csharp10 --grammar csharp10 --src <file|dir> [--sarif out.sarif]',
-            '#   minotaur.exe labyrinth verify-corpus --rules rules/csharp10 --tests tests/csharp10',
-            '#   minotaur.exe labyrinth pack build --rules rules/csharp10 --grammar csharp10 --out csharp10.labyrinthpack',
-            '#     (then: scan --rules csharp10.labyrinthpack ...)',
-            '#',
-            '# Grammars ship next to the exe under Grammars/ (downloaded at build time',
-            '# from DevelApp-ai/Minotaur-Grammars@main).'
-          )
-          $lines | Out-File -Encoding utf8 publish/win-x64/README.txt
+          sha='${{ github.sha }}'
+          cat > publish/win-x64/README.txt <<EOF
+          # minotaur (win-x64, self-contained single file)
+          # Built from DevelApp-ai/Minotaur@$sha by the release-cli workflow.
+          # No .NET install needed on the target machine.
+          #
+          # Usage:
+          #   minotaur.exe labyrinth grammars
+          #   minotaur.exe labyrinth scan --rules rules/csharp10 --grammar csharp10 --src <file|dir> [--sarif out.sarif]
+          #   minotaur.exe labyrinth verify-corpus --rules rules/csharp10 --tests tests/csharp10
+          #   minotaur.exe labyrinth pack build --rules rules/csharp10 --grammar csharp10 --out csharp10.labyrinthpack
+          #     (then: scan --rules csharp10.labyrinthpack ...)
+          #
+          # Grammars ship next to the exe under Grammars/ (downloaded at build time
+          # from DevelApp-ai/Minotaur-Grammars@main).
+          EOF
 
       - name: Smoke-test the binary on the runner
-        shell: pwsh
+        shell: bash
         run: |
           cd publish/win-x64
           ./minotaur.exe labyrinth verify-corpus --rules rules/csharp10 --tests tests/csharp10
-          if ($LASTEXITCODE -ne 0) { throw "verify-corpus failed with exit $LASTEXITCODE" }
 
       - name: Zip the package
-        shell: pwsh
-        run: Compress-Archive -Path publish/win-x64/* -DestinationPath minotaur-win-x64.zip -CompressionLevel Optimal
+        shell: bash
+        run: cd publish/win-x64 && zip -r ../../minotaur-win-x64.zip . && cd ../..
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
