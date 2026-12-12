@@ -426,5 +426,5 @@ build_output.txt
 # Backup files
 *.backup
 
-# Build-time downloaded grammars (fetched from Minotaur-Grammars by Minotaur.Labyrinth.csproj)
-src/Minotaur.Labyrinth/Grammars/
+# Build-time downloaded grammars (fetched from Minotaur-Grammars by Minotaur.Cli.csproj)
+src/Minotaur.Cli/Grammars/
