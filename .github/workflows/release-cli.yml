@@ -64,7 +64,7 @@ jobs:
         shell: bash
         run: |
           if [ ! -d publish/win-x64/Grammars ]; then
-            cp -r src/Minotaur.Labyrinth/Grammars publish/win-x64/Grammars
+            cp -r src/Grammars publish/win-x64/Grammars
           fi
 
       - name: Bundle Labyrinth rules + corpus (Minotaur-Labyrinth@main)
