@@ -15,7 +15,7 @@ jobs:
         with:
           script: |
             const { owner, repo } = context.repo;
-            const head = context.sha;
+            const head = context.payload.pull_request.head.sha;
             const deadline = Date.now() + 40 * 60 * 1000;
             while (Date.now() < deadline) {
               const runsForHead = await github.paginate(github.rest.actions.listWorkflowRunsForRepo, { owner, repo, head_sha: head, per_page: 100 });
