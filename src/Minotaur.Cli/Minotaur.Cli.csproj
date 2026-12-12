@@ -6,6 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <Description>Minotaur CLI: 'labyrinth scan' runs Labyrinth SAST rule packs over source files; 'labyrinth verify-corpus' runs the Minotaur-Labyrinth test corpus.</Description>
+    <LabyrinthGrammarsRoot>https://raw.githubusercontent.com/DevelApp-ai/Minotaur-Grammars/main</LabyrinthGrammarsRoot>
   </PropertyGroup>
 
   <ItemGroup>
