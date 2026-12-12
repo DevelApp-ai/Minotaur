@@ -16,20 +16,21 @@ jobs:
           script: |
             const { owner, repo } = context.repo;
             const head = context.sha;
-            await new Promise(r => setTimeout(r, 180000));
-            const deadline = Date.now() + 30 * 60 * 1000;
-            let pending = ['start'];
-            while (pending.length > 0 && Date.now() < deadline) {
-              const checks = await github.paginate(github.rest.checks.listForRef, { owner, repo, ref: head, per_page: 100 });
-              pending = checks.filter(c => c.status !== 'completed' && c.name !== 'Dump failed job logs');
-              if (pending.length > 0) { core.info('waiting for: ' + pending.map(c => c.name).join(', ')); await new Promise(r => setTimeout(r, 60000)); }
+            const deadline = Date.now() + 40 * 60 * 1000;
+            while (Date.now() < deadline) {
+              const runsForHead = await github.paginate(github.rest.actions.listWorkflowRunsForRepo, { owner, repo, head_sha: head, per_page: 100 });
+              const unfinished = runsForHead.filter(r => r.status !== 'completed');
+              if (unfinished.length === 0) break;
+              core.info('waiting for ' + unfinished.length + ' workflow runs: ' + unfinished.map(r => r.name).join(', '));
+              await new Promise(r => setTimeout(r, 90000));
             }
-            const checks = await github.paginate(github.rest.checks.listForRef, { owner, repo, ref: head, per_page: 100 });
             let report = '## Failed-job log dump for ' + head.slice(0, 8) + '\\n\\n';
             const runsForHead = await github.paginate(github.rest.actions.listWorkflowRunsForRepo, { owner, repo, head_sha: head, per_page: 100 });
+            let dumped = 0;
             for (const run of runsForHead) {
               const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, { owner, repo, run_id: run.id, per_page: 100 });
               for (const job of jobs.filter(j => j.conclusion === 'failure')) {
+                dumped++;
                 let log = null;
                 for (let a = 0; a < 4 && log === null; a++) {
                   try { const res = await github.request('GET /repos/' + owner + '/' + repo + '/actions/jobs/' + job.id + '/logs'); log = res.data; }
@@ -40,4 +41,5 @@ jobs:
                 report += '<details><summary>' + job.name + ' (run ' + run.id + ')</summary>\\n\\n\`\`\`\\n' + tail + '\\n\`\`\`\\n\\n</details>\\n\\n';
               }
             }
+            if (dumped === 0) report += '(no failed jobs found for this head)';
             await github.rest.issues.createComment({ owner, repo, issue_number: context.issue.number, body: report });
