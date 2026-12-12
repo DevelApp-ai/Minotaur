@@ -16,7 +16,8 @@ jobs:
           script: |
             const { owner, repo } = context.repo;
             const head = context.sha;
-            const deadline = Date.now() + 25 * 60 * 1000;
+            await new Promise(r => setTimeout(r, 180000));
+            const deadline = Date.now() + 30 * 60 * 1000;
             let pending = ['start'];
             while (pending.length > 0 && Date.now() < deadline) {
               const checks = await github.paginate(github.rest.checks.listForRef, { owner, repo, ref: head, per_page: 100 });
@@ -24,7 +25,6 @@ jobs:
               if (pending.length > 0) { core.info('waiting for: ' + pending.map(c => c.name).join(', ')); await new Promise(r => setTimeout(r, 60000)); }
             }
             const checks = await github.paginate(github.rest.checks.listForRef, { owner, repo, ref: head, per_page: 100 });
-            const failed = checks.filter(c => c.conclusion === 'failure');
             let report = '## Failed-job log dump for ' + head.slice(0, 8) + '\\n\\n';
             const runsForHead = await github.paginate(github.rest.actions.listWorkflowRunsForRepo, { owner, repo, head_sha: head, per_page: 100 });
             for (const run of runsForHead) {
