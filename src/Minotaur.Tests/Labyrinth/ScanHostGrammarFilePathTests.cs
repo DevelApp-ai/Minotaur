@@ -1,4 +1,3 @@
-using Minotaur.Cli;
 using Minotaur.Labyrinth;
 using Xunit;
 

@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
-using Minotaur.Cli;
 using Minotaur.Labyrinth;
 using Minotaur.Benchmarks.Labyrinth;
 
