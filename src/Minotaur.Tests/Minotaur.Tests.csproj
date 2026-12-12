@@ -22,10 +22,12 @@
     <ProjectReference Include="..\Minotaur\Minotaur.csproj" />
     <ProjectReference Include="..\Minotaur.Benchmarks.ParserRuntime\Minotaur.Benchmarks.ParserRuntime.csproj" />
     <ProjectReference Include="..\Minotaur.UI.Blazor\Minotaur.UI.Blazor.csproj" />
-    <ProjectReference Include="..\Minotaur.Labyrinth\Minotaur.Labyrinth.csproj" />
+    <PackageReference Include="develapp.labyrinth" Version="0.1.0" />
     <ProjectReference Include="..\Minotaur.Cli\Minotaur.Cli.csproj" />
     <ProjectReference Include="..\Minotaur.Benchmarks.Labyrinth\Minotaur.Benchmarks.Labyrinth.csproj" />
 
   </ItemGroup>
+
+  <Import Project="..\Minotaur.Labyrinth.Grammars.targets" />
 
 </Project>
