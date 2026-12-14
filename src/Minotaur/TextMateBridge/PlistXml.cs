@@ -16,6 +16,7 @@
  */
 
 using System.Globalization;
+using System.Xml;
 using System.Xml.Linq;
 
 namespace Minotaur.TextMateBridge;
@@ -23,12 +24,16 @@ namespace Minotaur.TextMateBridge;
 /// <summary>
 /// Minimal XML plist parser (legacy .tmLanguage files) producing plain
 /// Dictionary/List/string/bool/long/double objects. BCL only, no dependencies.
+/// The DOCTYPE declaration real plists carry is ignored (DtdProcessing.Ignore).
 /// </summary>
 public static class PlistXml
 {
     public static object? Parse(string xml)
     {
-        var doc = XDocument.Parse(xml);
+        var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Ignore, IgnoreComments = true };
+        using var stringReader = new StringReader(xml);
+        using var reader = XmlReader.Create(stringReader, settings);
+        var doc = XDocument.Load(reader);
         var plist = doc.Root;
         if (plist == null || plist.Name.LocalName != "plist")
         {
