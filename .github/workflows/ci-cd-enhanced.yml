@@ -141,7 +141,7 @@ jobs:
           --configuration Release \
           --no-restore \
           -p:Version=${{ needs.calculate-version.outputs.version }} \
-          -p:PackageVersion=${{ needs.calculate-version.outputs.full-version }}
+          -p:PackageVersion=${{ needs.calculate-version.outputs.full-version }} 2>&1 | tee ci-build.log
 
     - name: Run tests with coverage
       id: test
@@ -214,6 +214,23 @@ jobs:
         name: coverage-report
         path: CoverageReport/
 
+    - name: Post failure diagnostics to the PR
+      if: failure() && github.event.pull_request.number != ''
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        PR_NUM: ${{ github.event.pull_request.number }}
+      run: |
+        {
+          echo "## $GITHUB_JOB failure diagnostics - run $GITHUB_RUN_ID"
+          echo '```'
+          for f in ci-build.log ci-format.log ci-smoke-build.log ci-smoke-test.log /tmp/test-output.txt; do
+            if [ -f "$f" ]; then echo "### $f (error lines)"; grep -E "error [A-Z]+[0-9]+|::error::|Failed!|Failed:|error MSB|error NU|warning [A-Z]+[0-9]+" -A 3 "$f" | head -n 150 || true; fi
+          done
+          echo "### failed-step log (gh run view --log-failed)"
+          gh run view "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --log-failed 2>&1 | tail -n 200 || true
+          echo '```'
+        } > diag.md
+        gh pr comment "$PR_NUM" --repo "$GITHUB_REPOSITORY" --body-file diag.md || true
   grammar-package-smoke:
     # Minotaur-Grammars #26: package-only round-trip smoke - every grammar in
     # an unmodified Minotaur-Grammars@main checkout must export through
@@ -246,7 +263,7 @@ jobs:
     - name: Restore and build test project
       run: |
         dotnet restore src/Minotaur.Tests/Minotaur.Tests.csproj || (sleep 20 && dotnet restore src/Minotaur.Tests/Minotaur.Tests.csproj) || (sleep 40 && dotnet restore src/Minotaur.Tests/Minotaur.Tests.csproj)
-        dotnet build src/Minotaur.Tests/Minotaur.Tests.csproj --configuration Release --no-restore
+        dotnet build src/Minotaur.Tests/Minotaur.Tests.csproj --configuration Release --no-restore 2>&1 | tee ci-smoke-build.log
 
     - name: Package every repo grammar (no publish)
       env:
@@ -255,8 +272,25 @@ jobs:
       run: |
         dotnet test src/Minotaur.Tests/Minotaur.Tests.csproj \
           --configuration Release --no-build --no-restore \
-          --filter "FullyQualifiedName~MarketplacePackageSmoke"
+          --filter "FullyQualifiedName~MarketplacePackageSmoke" 2>&1 | tee ci-smoke-test.log
 
+    - name: Post failure diagnostics to the PR
+      if: failure() && github.event.pull_request.number != ''
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        PR_NUM: ${{ github.event.pull_request.number }}
+      run: |
+        {
+          echo "## $GITHUB_JOB failure diagnostics - run $GITHUB_RUN_ID"
+          echo '```'
+          for f in ci-build.log ci-format.log ci-smoke-build.log ci-smoke-test.log /tmp/test-output.txt; do
+            if [ -f "$f" ]; then echo "### $f (error lines)"; grep -E "error [A-Z]+[0-9]+|::error::|Failed!|Failed:|error MSB|error NU|warning [A-Z]+[0-9]+" -A 3 "$f" | head -n 150 || true; fi
+          done
+          echo "### failed-step log (gh run view --log-failed)"
+          gh run view "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --log-failed 2>&1 | tail -n 200 || true
+          echo '```'
+        } > diag.md
+        gh pr comment "$PR_NUM" --repo "$GITHUB_REPOSITORY" --body-file diag.md || true
   labyrinth-corpus:
     # Minotaur-Labyrinth L2 (#246): the committed C# rule pack
     # (rules/csharp10) and its regression corpus (tests/csharp10) must
@@ -692,7 +726,7 @@ jobs:
           --no-restore \
           --configuration Release \
           -p:Version=${{ needs.calculate-version.outputs.version }} \
-          -p:PackageVersion=${{ needs.calculate-version.outputs.full-version }}
+          -p:PackageVersion=${{ needs.calculate-version.outputs.full-version }} 2>&1 | tee ci-build.log
     
     - name: Run security analysis
       run: |
@@ -726,7 +760,7 @@ jobs:
         dotnet restore ${{ env.SOLUTION_PATH }} || (sleep 20 && dotnet restore ${{ env.SOLUTION_PATH }}) || (sleep 40 && dotnet restore ${{ env.SOLUTION_PATH }})
     
     - name: Check code formatting
-      run: dotnet format ${{ env.SOLUTION_PATH }} --verify-no-changes --verbosity diagnostic --exclude examples/
+      run: dotnet format ${{ env.SOLUTION_PATH }} --verify-no-changes --verbosity diagnostic --exclude examples/ 2>&1 | tee ci-format.log
     
     - name: Run static analysis
       run: |
@@ -738,8 +772,25 @@ jobs:
           --verbosity normal \
           -p:TreatWarningsAsErrors=true \
           -p:Version=${{ needs.calculate-version.outputs.version }} \
-          -p:PackageVersion=${{ needs.calculate-version.outputs.full-version }}
+          -p:PackageVersion=${{ needs.calculate-version.outputs.full-version }} 2>&1 | tee ci-build.log
 
+    - name: Post failure diagnostics to the PR
+      if: failure() && github.event.pull_request.number != ''
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        PR_NUM: ${{ github.event.pull_request.number }}
+      run: |
+        {
+          echo "## $GITHUB_JOB failure diagnostics - run $GITHUB_RUN_ID"
+          echo '```'
+          for f in ci-build.log ci-format.log ci-smoke-build.log ci-smoke-test.log /tmp/test-output.txt; do
+            if [ -f "$f" ]; then echo "### $f (error lines)"; grep -E "error [A-Z]+[0-9]+|::error::|Failed!|Failed:|error MSB|error NU|warning [A-Z]+[0-9]+" -A 3 "$f" | head -n 150 || true; fi
+          done
+          echo "### failed-step log (gh run view --log-failed)"
+          gh run view "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --log-failed 2>&1 | tail -n 200 || true
+          echo '```'
+        } > diag.md
+        gh pr comment "$PR_NUM" --repo "$GITHUB_REPOSITORY" --body-file diag.md || true
   performance-test:
     name: Performance Tests
     runs-on: ubuntu-latest
@@ -767,7 +818,7 @@ jobs:
           --no-restore \
           --configuration Release \
           -p:Version=${{ needs.calculate-version.outputs.version }} \
-          -p:PackageVersion=${{ needs.calculate-version.outputs.full-version }}
+          -p:PackageVersion=${{ needs.calculate-version.outputs.full-version }} 2>&1 | tee ci-build.log
     
     - name: Run demo application for performance testing
       run: |
@@ -805,7 +856,7 @@ jobs:
           --configuration Release \
           --no-restore \
           -p:Version=${{ needs.calculate-version.outputs.version }} \
-          -p:PackageVersion=${{ needs.calculate-version.outputs.full-version }}
+          -p:PackageVersion=${{ needs.calculate-version.outputs.full-version }} 2>&1 | tee ci-build.log
 
     - name: Create NuGet package
       id: package
@@ -814,7 +865,7 @@ jobs:
           --configuration Release \
           --no-build \
           --output ./packages \
-          -p:PackageVersion=${{ needs.calculate-version.outputs.full-version }}
+          -p:PackageVersion=${{ needs.calculate-version.outputs.full-version }} 2>&1 | tee ci-build.log
         echo "package-path=./packages" >> $GITHUB_OUTPUT
 
     - name: Upload packages as artifacts

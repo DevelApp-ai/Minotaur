@@ -53,4 +53,8 @@
     <None Include="../../sbob/develapp-minotaur.linux.sbob.yaml" Pack="true" PackagePath="sbob/develapp-minotaur.linux.sbob.yaml" />
     <None Include="../../sbob/develapp-minotaur.linux.provenance.jsonl" Pack="true" PackagePath="sbob/develapp-minotaur.linux.provenance.jsonl" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- TextMateBridge tests (Minotaur.Tests) exercise the internal VsixCache path helper -->
+    <InternalsVisibleTo Include="Minotaur.Tests" />
+  </ItemGroup>
 </Project>
