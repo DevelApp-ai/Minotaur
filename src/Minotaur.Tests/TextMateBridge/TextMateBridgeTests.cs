@@ -21,6 +21,9 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Minotaur.TextMateBridge;
+// Alias: inside namespace Minotaur.* the simple name "TextMateBridge" resolves to the
+// Minotaur.TextMateBridge namespace member, not the facade class (CS0118).
+using Bridge = Minotaur.TextMateBridge.TextMateBridge;
 
 namespace Minotaur.Tests.TextMateBridge;
 
@@ -201,7 +204,7 @@ public class TextMateBridgeTests
         var vsixPath = Path.Combine(cacheDir, "testlang-ext-2.0.0.vsix");
         await File.WriteAllBytesAsync(vsixPath, vsixBytes);
 
-        var bridge = new TextMateBridge(new TextMateBridgeOptions { CacheDirectory = NewTempDir() });
+        var bridge = new Bridge(new TextMateBridgeOptions { CacheDirectory = NewTempDir() });
         var entries = await bridge.ImportVsixAsync(vsixPath);
 
         Assert.AreEqual(1, entries.Length);
@@ -226,7 +229,7 @@ public class TextMateBridgeTests
         Assert.IsTrue(File.Exists(Path.Combine(cacheRoot, "vsix", expectedSha + ".vsix")));
     }
 
-    private static string bridgeRegistryCacheRoot(TextMateBridge bridge)
+    private static string bridgeRegistryCacheRoot(Bridge bridge)
     {
         // cache root is the options cache dir; recover via provenance of any entry
         var any = bridge.Registry.Entries.First();
@@ -241,7 +244,7 @@ public class TextMateBridgeTests
         var vsixPath = Path.Combine(cacheDir, "nolicense.vsix");
         await File.WriteAllBytesAsync(vsixPath, vsixBytes);
 
-        var bridge = new TextMateBridge(new TextMateBridgeOptions { CacheDirectory = NewTempDir() });
+        var bridge = new Bridge(new TextMateBridgeOptions { CacheDirectory = NewTempDir() });
         var ex = await Assert.ThrowsExceptionAsync<VsixScanException>(() => bridge.ImportVsixAsync(vsixPath));
         Assert.IsTrue(ex.Message.Contains("license", StringComparison.OrdinalIgnoreCase));
         Assert.AreEqual(0, bridge.Registry.Entries.Count);
@@ -256,7 +259,7 @@ public class TextMateBridgeTests
         await File.WriteAllBytesAsync(vsixPath, vsixBytes);
 
         var options = new TextMateBridgeOptions { CacheDirectory = NewTempDir(), MaxEntries = 1 };
-        var bridge = new TextMateBridge(options);
+        var bridge = new Bridge(options);
         var ex = await Assert.ThrowsExceptionAsync<VsixScanException>(() => bridge.ImportVsixAsync(vsixPath));
         Assert.IsTrue(ex.Message.Contains("MaxEntries"));
     }
@@ -282,7 +285,7 @@ public class TextMateBridgeTests
             return new HttpResponseMessage(HttpStatusCode.NotFound);
         });
 
-        var bridge = new TextMateBridge(new TextMateBridgeOptions { CacheDirectory = cacheDir }, new HttpClient(handler));
+        var bridge = new Bridge(new TextMateBridgeOptions { CacheDirectory = cacheDir }, new HttpClient(handler));
         var entries = await bridge.AcquireAsync("acme.testlang-ext");
 
         Assert.AreEqual(1, entries.Length);
@@ -319,7 +322,7 @@ public class TextMateBridgeTests
             return new HttpResponseMessage(HttpStatusCode.NotFound);
         });
 
-        var bridge = new TextMateBridge(new TextMateBridgeOptions { CacheDirectory = cacheDir }, new HttpClient(handler));
+        var bridge = new Bridge(new TextMateBridgeOptions { CacheDirectory = cacheDir }, new HttpClient(handler));
         var entries = await bridge.AcquireAsync("acme.testlang-ext");
 
         Assert.AreEqual(1, entries.Length);
@@ -339,7 +342,7 @@ public class TextMateBridgeTests
         var vsixPath = Path.Combine(cacheDir, "plistlang-ext-1.0.0.vsix");
         await File.WriteAllBytesAsync(vsixPath, vsixBytes);
 
-        var bridge = new TextMateBridge(new TextMateBridgeOptions { CacheDirectory = NewTempDir() });
+        var bridge = new Bridge(new TextMateBridgeOptions { CacheDirectory = NewTempDir() });
         var entries = await bridge.ImportVsixAsync(vsixPath);
 
         Assert.AreEqual(1, entries.Length);
@@ -354,7 +357,7 @@ public class TextMateBridgeTests
     public async Task Acquire_AllSourcesFail_ThrowsWithSourceErrors()
     {
         var handler = new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
-        var bridge = new TextMateBridge(new TextMateBridgeOptions { CacheDirectory = NewTempDir() }, new HttpClient(handler));
+        var bridge = new Bridge(new TextMateBridgeOptions { CacheDirectory = NewTempDir() }, new HttpClient(handler));
         var ex = await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => bridge.AcquireAsync("acme.missing-ext"));
         StringAssert.Contains(ex.Message, "vscode-marketplace");
         StringAssert.Contains(ex.Message, "open-vsx");
