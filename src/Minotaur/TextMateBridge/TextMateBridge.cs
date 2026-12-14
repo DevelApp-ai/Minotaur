@@ -29,7 +29,6 @@ public sealed class TextMateBridge
     private readonly VsixScanner _scanner;
     private readonly GrammarExtractor _extractor;
     private readonly IReadOnlyList<IVsixSource> _sources;
-    private readonly HttpClient? _ownsHttpClient;
 
     public TextMateBridge(TextMateBridgeOptions? options = null, HttpClient? httpClient = null, IEnumerable<IVsixSource>? additionalSources = null)
     {
@@ -45,7 +44,6 @@ public sealed class TextMateBridge
         {
             http = new HttpClient { Timeout = TimeSpan.FromSeconds(_options.HttpTimeoutSeconds) };
             http.DefaultRequestHeaders.UserAgent.TryParseAdd(_options.UserAgent);
-            _ownsHttpClient = http;
         }
 
         var sources = new List<IVsixSource> { new MarketplaceGateway(http), new OpenVsxGateway(http) };

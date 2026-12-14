@@ -100,7 +100,7 @@ public sealed class GrammarExtractor
                 continue;
             }
 
-            var normalized = relPath!.Replace('\\', '/').TrimStart('./');
+            var normalized = relPath!.Replace('\\', '/').TrimStart('.', '/');
             var fullName = "extension/" + normalized;
             var entry = archive.Entries.FirstOrDefault(e =>
                 e.FullName.Replace('\\', '/').Equals(fullName, StringComparison.OrdinalIgnoreCase));
