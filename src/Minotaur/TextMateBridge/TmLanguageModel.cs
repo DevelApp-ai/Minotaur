@@ -58,12 +58,12 @@ public sealed class TmLanguageModel
         if (pathInVsix.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
         {
             using var doc = JsonDocument.Parse(content);
-            root = (IReadOnlyDictionary<string, object?>)JsonToObject(doc.RootElement);
+            root = (IReadOnlyDictionary<string, object?>)JsonToObject(doc.RootElement)!;
             format = GrammarSourceFormat.Json;
         }
         else
         {
-            root = (IReadOnlyDictionary<string, object?>)PlistXml.Parse(content);
+            root = (IReadOnlyDictionary<string, object?>)PlistXml.Parse(content)!;
             format = GrammarSourceFormat.Plist;
         }
 

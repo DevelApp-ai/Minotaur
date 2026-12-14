@@ -140,7 +140,7 @@ public sealed class VsixScanner
             VsixBytes = bytes,
             EntryCount = entryCount,
             License = license,
-            LicenseFiles = licenseFiles ?? Array.Empty<string>(),
+            LicenseFiles = licenseFiles ?? new List<string>(),
             Findings = findings,
             Accepted = false,
             RejectReason = reason,
