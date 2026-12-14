@@ -287,7 +287,7 @@ public class TextMateBridgeTests
 
         Assert.AreEqual(1, entries.Length);
         Assert.AreEqual("2.0.0", entries[0].Provenance.Version);
-        Assert.AreEqual("vscode-marketplace", "vscode-marketplace");
+        Assert.IsTrue(entries[0].Provenance.MarketplaceUrl.Contains("gallery.vsassets.io", StringComparison.Ordinal));
         var expectedSha = Convert.ToHexString(SHA256.HashData(vsixBytes)).ToLowerInvariant();
         Assert.IsTrue(File.Exists(Path.Combine(cacheDir, "vsix", expectedSha + ".vsix")));
         Assert.IsTrue(bridge.Registry.TryGetByScopeName("source.testlang", out _));
