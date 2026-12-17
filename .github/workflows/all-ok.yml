@@ -5,11 +5,10 @@
 #   success — every check that ran succeeded (skipped/neutral allowed)
 #   pending — some checks are still queued/in progress
 #   failure — some check failed / was cancelled / timed out
-# Triggers: pull_request (writes the current truth immediately on every push),
-# schedule every 5 minutes (active once this file is on the default branch), and
-# workflow_dispatch (instant manual evaluation before merging).
-# Uses only curl + python3 (no gh/jq dependency on the self-hosted runner).
-# Exactly one all_ok exists per repo (per-workflow gates were removed).
+# Triggers: pull_request (immediate write on every push), schedule every 5 minutes
+# (active once this file is on the default branch), workflow_dispatch (instant).
+# Dependencies: curl + python3 only (self-hosted distro has no gh/jq).
+# On any error the reconciler posts the API error as a PR comment (diagnose()).
 name: all_ok
 on:
   pull_request:
@@ -19,7 +18,7 @@ on:
 
 permissions:
   contents: read
-  pull-requests: read
+  pull-requests: write
   checks: read
   statuses: write
 
@@ -38,10 +37,56 @@ jobs:
           api="$GITHUB_API_URL"
           auth="Authorization: Bearer $GH_TOKEN"
           accept="Accept: application/vnd.github+json"
+          pr_number="${{ github.event.number }}"
+          pr_url="${{ github.event.pull_request.html_url }}"
+          head_sha="${{ github.event.pull_request.head.sha }}"
+
+          diagnose() {
+            local msg="$1" target="$2" payload
+            echo "::error::all_ok reconciler: $msg"
+            if [ -n "$target" ]; then
+              payload="$(python3 -c '
+                import json, sys
+                print(json.dumps({"body": "**all_ok reconciler error**\n\n" + sys.argv[1]}))
+              ' "$msg")"
+              curl -sS -X POST -H "$auth" -H "$accept" -H "Content-Type: application/json" \
+                "$api/repos/$repo/issues/$target/comments" -d "$payload" > /dev/null 2>&1 || true
+            fi
+            exit 1
+          }
+
+          command -v python3 > /dev/null 2>&1 || diagnose "python3 not found on the z13-a-linux runner" "$pr_number"
+          command -v curl > /dev/null 2>&1 || diagnose "curl not found on the z13-a-linux runner" "$pr_number"
+
+          api_get() {
+            local path="$1" resp code body
+            resp="$(curl -sS -w $'\n__HTTPCODE__%{http_code}' -H "$auth" -H "$accept" "$api$path")"
+            code="${resp##*__HTTPCODE__}"
+            body="${resp%$'\n'__HTTPCODE__*}"
+            if [ "$code" -lt 200 ] || [ "$code" -ge 300 ]; then
+              diagnose "GET $path failed with HTTP $code: $(printf '%s' "$body" | head -c 500)" "$pr_number"
+            fi
+            printf '%s' "$body"
+          }
+
+          api_post_status() {
+            local sha="$1" state="$2" desc="$3" url="$4" payload resp code body
+            payload="$(python3 -c '
+              import json, sys
+              print(json.dumps({"state": sys.argv[1], "context": "all_ok", "description": sys.argv[2][:255], "target_url": sys.argv[3]}))
+            ' "$state" "$desc" "$url")"
+            resp="$(curl -sS -w $'\n__HTTPCODE__%{http_code}' -X POST -H "$auth" -H "$accept" -H "Content-Type: application/json" \
+              "$api/repos/$repo/statuses/$sha" -d "$payload")"
+            code="${resp##*__HTTPCODE__}"
+            body="${resp%$'\n'__HTTPCODE__*}"
+            if [ "$code" -lt 200 ] || [ "$code" -ge 300 ]; then
+              diagnose "POST statuses/$sha (state=$state) failed with HTTP $code: $(printf '%s' "$body" | head -c 500)" "$pr_number"
+            fi
+          }
 
           evaluate() {
-            local pr_number="$1" sha="$2" pr_url="$3" result state desc payload
-            result="$(curl -sf -H "$auth" -H "$accept" "$api/repos/$repo/commits/$sha/check-runs?per_page=100" | python3 -c '
+            local prn="$1" sha="$2" prurl="$3" result state desc
+            result="$(api_get "/repos/$repo/commits/$sha/check-runs?per_page=100" | python3 -c '
               import json, sys
               data = json.load(sys.stdin)
               rows = [c for c in data.get("check_runs", [])
@@ -61,21 +106,16 @@ jobs:
             ')"
             state="${result%%|*}"
             desc="${result#*|}"
-            payload="$(python3 -c '
-              import json, sys
-              print(json.dumps({"state": sys.argv[1], "context": "all_ok", "description": sys.argv[2][:255], "target_url": sys.argv[3]}))
-            ' "$state" "$desc" "$pr_url")"
-            curl -sf -X POST -H "$auth" -H "$accept" -H "Content-Type: application/json" \
-              "$api/repos/$repo/statuses/$sha" -d "$payload" > /dev/null
-            echo "PR #$pr_number ($sha): all_ok = $state ($desc)"
+            api_post_status "$sha" "$state" "$desc" "$prurl"
+            echo "PR #$prn ($sha): all_ok = $state ($desc)"
           }
 
           if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
-            evaluate "${{ github.event.number }}" "${{ github.event.pull_request.head.sha }}" "${{ github.event.pull_request.html_url }}"
+            evaluate "$pr_number" "$head_sha" "$pr_url"
           else
-            curl -sf -H "$auth" -H "$accept" "$api/repos/$repo/pulls?state=open&per_page=100" | python3 -c '
+            api_get "/repos/$repo/pulls?state=open&per_page=100" | python3 -c '
               import json, sys
               for p in json.load(sys.stdin):
                   print(p["number"], p["head"]["sha"], p["html_url"])
-            ' | while read -r pr_number sha pr_url; do evaluate "$pr_number" "$sha" "$pr_url"; done
+            ' | while read -r prn sha prurl; do evaluate "$prn" "$sha" "$prurl"; done
           fi
