@@ -1,17 +1,15 @@
 # all_ok MASTER merge gate — Global decision DevelApp-Repo-Global#100, tracking #103.
 # ONE checkable gate for the whole repo: branch protection requires only "all_ok".
-# GitHub has no cross-workflow needs:, so one job cannot wait on other workflows'
-# jobs directly. Instead this reconciler evaluates EVERY check run on each open
-# PR head sha and writes ONE commit status context "all_ok":
-#   success  — every check that ran succeeded (skipped/neutral allowed)
-#   pending  — some checks are still queued/in progress
-#   failure  — some check failed / was cancelled / timed out
+# GitHub has no cross-workflow needs:, so this reconciler evaluates EVERY check run
+# on each open PR head sha and writes ONE commit status context "all_ok":
+#   success — every check that ran succeeded (skipped/neutral allowed)
+#   pending — some checks are still queued/in progress
+#   failure — some check failed / was cancelled / timed out
 # Triggers: pull_request (writes the current truth immediately on every push),
-# schedule every 5 minutes (flips pending -> success as pipelines finish), and
+# schedule every 5 minutes (active once this file is on the default branch), and
 # workflow_dispatch (instant manual evaluation before merging).
-# NOTE: per-workflow all_ok gates were removed when this was introduced — exactly
-# one all_ok (this status) exists per repo. A needed check that never starts
-# (queued on an unavailable runner) keeps all_ok pending — by design.
+# Uses only curl + python3 (no gh/jq dependency on the self-hosted runner).
+# Exactly one all_ok exists per repo (per-workflow gates were removed).
 name: all_ok
 on:
   pull_request:
@@ -34,44 +32,50 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_URL: ${{ github.event.pull_request.html_url }}
         run: |
           set -euo pipefail
           repo="$GITHUB_REPOSITORY"
+          api="$GITHUB_API_URL"
+          auth="Authorization: Bearer $GH_TOKEN"
+          accept="Accept: application/vnd.github+json"
 
           evaluate() {
-            local pr_number="$1" sha="$2" pr_url="$3"
-            local checks
-            # every check run on the head sha except our own reconcile job
-            checks="$(gh api "repos/$repo/commits/$sha/check-runs?per_page=100" --paginate \
-              --jq '.check_runs[] | select((.name | startswith("all_ok")) | not) | select(.name != "reconcile") | "\(.status) \(.conclusion) \(.name)"')"
-
-            local total running failed fail_names state desc
-            total="$(printf '%s\n' "$checks" | grep -c . || true)"
-            running="$(printf '%s\n' "$checks" | awk '$1 != "completed"' | grep -c . || true)"
-            failed="$(printf '%s\n' "$checks" | awk '$1 == "completed" && ($2 == "failure" || $2 == "cancelled" || $2 == "timed_out" || $2 == "startup_failure")' | grep -c . || true)"
-            fail_names="$(printf '%s\n' "$checks" | awk '$1 == "completed" && ($2 == "failure" || $2 == "cancelled" || $2 == "timed_out" || $2 == "startup_failure")' | awk '{$1=""; $2=""; print substr($0,3)}' | head -3 | paste -sd, -)"
-
-            if [ "$total" -eq 0 ]; then
-              state="success"; desc="no checks on this PR - nothing to gate"
-            elif [ "$running" -gt 0 ]; then
-              state="pending"; desc="$running of $total check(s) still running"
-            elif [ "$failed" -gt 0 ]; then
-              state="failure"; desc="failed: $fail_names"
-            else
-              state="success"; desc="all $total check(s) green"
-            fi
-
-            gh api -X POST "repos/$repo/statuses/$sha" \
-              -f state="$state" -f context="all_ok" -f description="$desc" -f target_url="$pr_url" --silent
+            local pr_number="$1" sha="$2" pr_url="$3" result state desc payload
+            result="$(curl -sf -H "$auth" -H "$accept" "$api/repos/$repo/commits/$sha/check-runs?per_page=100" | python3 -c '
+              import json, sys
+              data = json.load(sys.stdin)
+              rows = [c for c in data.get("check_runs", [])
+                      if not str(c.get("name", "")).startswith("all_ok") and c.get("name") != "reconcile"]
+              total = len(rows)
+              running = [c for c in rows if c.get("status") != "completed"]
+              failed = [c for c in rows if c.get("status") == "completed"
+                        and c.get("conclusion") in ("failure", "cancelled", "timed_out", "startup_failure")]
+              if total == 0:
+                  print("success|no checks on this PR - nothing to gate")
+              elif running:
+                  print("pending|%d of %d check(s) still running" % (len(running), total))
+              elif failed:
+                  print("failure|failed: %s" % ", ".join(str(c.get("name")) for c in failed[:3]))
+              else:
+                  print("success|all %d check(s) green" % total)
+            ')"
+            state="${result%%|*}"
+            desc="${result#*|}"
+            payload="$(python3 -c '
+              import json, sys
+              print(json.dumps({"state": sys.argv[1], "context": "all_ok", "description": sys.argv[2][:255], "target_url": sys.argv[3]}))
+            ' "$state" "$desc" "$pr_url")"
+            curl -sf -X POST -H "$auth" -H "$accept" -H "Content-Type: application/json" \
+              "$api/repos/$repo/statuses/$sha" -d "$payload" > /dev/null
             echo "PR #$pr_number ($sha): all_ok = $state ($desc)"
           }
 
           if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
-            evaluate "$PR_NUMBER" "$HEAD_SHA" "$PR_URL"
+            evaluate "${{ github.event.number }}" "${{ github.event.pull_request.head.sha }}" "${{ github.event.pull_request.html_url }}"
           else
-            gh pr list -R "$repo" --state open --limit 100 --json number,headRefOid,url --jq '.[] | [.number, .headRefOid, .url] | @tsv' \
-              | while IFS=$'\t' read -r pr_number sha pr_url; do evaluate "$pr_number" "$sha" "$pr_url"; done
+            curl -sf -H "$auth" -H "$accept" "$api/repos/$repo/pulls?state=open&per_page=100" | python3 -c '
+              import json, sys
+              for p in json.load(sys.stdin):
+                  print(p["number"], p["head"]["sha"], p["html_url"])
+            ' | while read -r pr_number sha pr_url; do evaluate "$pr_number" "$sha" "$pr_url"; done
           fi
