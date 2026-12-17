@@ -1,19 +1,15 @@
-# all_ok MASTER merge gate — Global decision DevelApp-Repo-Global#100, tracking #103.
-# ONE checkable gate for the whole repo: branch protection requires only "all_ok".
-# GitHub has no cross-workflow needs:, so this reconciler evaluates EVERY check run
-# on each open PR head sha and writes ONE commit status context "all_ok":
-#   success — every check that ran succeeded (skipped/neutral allowed)
-#   pending — some checks are still queued/in progress
-#   failure — some check failed / was cancelled / timed out
-# Triggers: pull_request (immediate write on every push), schedule every 5 minutes
-# (active once this file is on the default branch), workflow_dispatch (instant).
-# Dependencies: curl + python3 only (self-hosted distro has no gh/jq).
-# On any error the reconciler posts the API error as a PR comment (diagnose()).
-name: all_ok
+name: all-ok
+
+# Single all_ok merge gate - Global decision #100/#103.
+# Evaluates every check run on the PR head sha and writes ONE commit status
+# context "all_ok". Branch protection requires only this status.
+# Triggers: pull_request (immediate), cron every 5 min (active once merged to
+# the default branch), workflow_dispatch (instant manual re-check).
+
 on:
   pull_request:
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: "*/5 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -24,13 +20,10 @@ permissions:
 
 jobs:
   reconcile:
-    name: reconcile
     runs-on: [self-hosted, z13-a-linux]
+    timeout-minutes: 10
     steps:
-      - name: Write the single all_ok status for the PR (or every open PR)
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Reconcile all_ok status
         run: |
           set -euo pipefail
           repo="$GITHUB_REPOSITORY"
@@ -41,22 +34,20 @@ jobs:
           pr_url="${{ github.event.pull_request.html_url }}"
           head_sha="${{ github.event.pull_request.head.sha }}"
 
+          esc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n' ' ' | tr -d '\r'; }
+
           diagnose() {
-            local msg="$1" target="$2" payload
+            local msg="$1" target="${2:-}"
             echo "::error::all_ok reconciler: $msg"
             if [ -n "$target" ]; then
-              payload="$(python3 -c '
-                import json, sys
-                print(json.dumps({"body": "**all_ok reconciler error**\n\n" + sys.argv[1]}))
-              ' "$msg")"
               curl -sS -X POST -H "$auth" -H "$accept" -H "Content-Type: application/json" \
-                "$api/repos/$repo/issues/$target/comments" -d "$payload" > /dev/null 2>&1 || true
+                "$api/repos/$repo/issues/$target/comments" \
+                -d '{"body":"**all_ok reconciler error**\n\n'"$(esc "$msg")"'"}' > /dev/null 2>&1 || true
             fi
             exit 1
           }
 
-          command -v python3 > /dev/null 2>&1 || diagnose "python3 not found on the z13-a-linux runner" "$pr_number"
-          command -v curl > /dev/null 2>&1 || diagnose "curl not found on the z13-a-linux runner" "$pr_number"
+          command -v curl > /dev/null 2>&1 || { echo "::error::curl not found on the z13-a-linux runner"; exit 1; }
 
           api_get() {
             local path="$1" resp code body
@@ -64,46 +55,64 @@ jobs:
             code="${resp##*__HTTPCODE__}"
             body="${resp%$'\n'__HTTPCODE__*}"
             if [ "$code" -lt 200 ] || [ "$code" -ge 300 ]; then
-              diagnose "GET $path failed with HTTP $code: $(printf '%s' "$body" | head -c 500)" "$pr_number"
+              diagnose "GET $path -> HTTP $code: $(printf '%s' "$body" | head -c 400)" "$pr_number"
             fi
             printf '%s' "$body"
           }
 
           api_post_status() {
-            local sha="$1" state="$2" desc="$3" url="$4" payload resp code body
-            payload="$(python3 -c '
-              import json, sys
-              print(json.dumps({"state": sys.argv[1], "context": "all_ok", "description": sys.argv[2][:255], "target_url": sys.argv[3]}))
-            ' "$state" "$desc" "$url")"
+            local sha="$1" state="$2" desc="$3" url="$4" resp code body
             resp="$(curl -sS -w $'\n__HTTPCODE__%{http_code}' -X POST -H "$auth" -H "$accept" -H "Content-Type: application/json" \
-              "$api/repos/$repo/statuses/$sha" -d "$payload")"
+              "$api/repos/$repo/statuses/$sha" \
+              -d '{"state":"'"$state"'","context":"all_ok","description":"'"$(esc "$desc")"'","target_url":"'"$(esc "$url")"'"}')"
             code="${resp##*__HTTPCODE__}"
             body="${resp%$'\n'__HTTPCODE__*}"
             if [ "$code" -lt 200 ] || [ "$code" -ge 300 ]; then
-              diagnose "POST statuses/$sha (state=$state) failed with HTTP $code: $(printf '%s' "$body" | head -c 500)" "$pr_number"
+              diagnose "POST statuses/$sha (state=$state) -> HTTP $code: $(printf '%s' "$body" | head -c 400)" "$pr_number"
             fi
+          }
+
+          # reads check-runs JSON on stdin, prints "state|description"
+          classify() {
+            awk '
+              BEGIN { RS = "{" }
+              {
+                if (!match($0, /"name": *"[^"]*"/)) next
+                nm = substr($0, RSTART, RLENGTH)
+                sub(/^"name": *"/, "", nm)
+                sub(/"$/, "", nm)
+                if (!match($0, /"status": *"[^"]*"/)) next
+                st = substr($0, RSTART, RLENGTH)
+                sub(/^"status": *"/, "", st)
+                sub(/"$/, "", st)
+                if (nm ~ /^all_ok/) next
+                if (nm == "reconcile") next
+                cn = "none"
+                if (match($0, /"conclusion": *(null|"[^"]*")/)) {
+                  cn = substr($0, RSTART, RLENGTH)
+                  sub(/^"conclusion": */, "", cn)
+                  gsub(/^"/, "", cn)
+                  gsub(/"$/, "", cn)
+                }
+                total++
+                if (st != "completed") running++
+                else if (cn == "failure" || cn == "cancelled" || cn == "timed_out" || cn == "startup_failure") {
+                  failed++
+                  if (nfail < 3) { fnames = fnames (nfail > 0 ? ", " : "") nm; nfail++ }
+                }
+              }
+              END {
+                if (total == 0) print "success|no checks on this PR - nothing to gate"
+                else if (running > 0) print "pending|" running " of " total " check(s) still running"
+                else if (failed > 0) print "failure|failed: " fnames
+                else print "success|all " total " check(s) green"
+              }
+            '
           }
 
           evaluate() {
             local prn="$1" sha="$2" prurl="$3" result state desc
-            result="$(api_get "/repos/$repo/commits/$sha/check-runs?per_page=100" | python3 -c '
-              import json, sys
-              data = json.load(sys.stdin)
-              rows = [c for c in data.get("check_runs", [])
-                      if not str(c.get("name", "")).startswith("all_ok") and c.get("name") != "reconcile"]
-              total = len(rows)
-              running = [c for c in rows if c.get("status") != "completed"]
-              failed = [c for c in rows if c.get("status") == "completed"
-                        and c.get("conclusion") in ("failure", "cancelled", "timed_out", "startup_failure")]
-              if total == 0:
-                  print("success|no checks on this PR - nothing to gate")
-              elif running:
-                  print("pending|%d of %d check(s) still running" % (len(running), total))
-              elif failed:
-                  print("failure|failed: %s" % ", ".join(str(c.get("name")) for c in failed[:3]))
-              else:
-                  print("success|all %d check(s) green" % total)
-            ')"
+            result="$(api_get "/repos/$repo/commits/$sha/check-runs?per_page=100" | classify)"
             state="${result%%|*}"
             desc="${result#*|}"
             api_post_status "$sha" "$state" "$desc" "$prurl"
@@ -113,9 +122,9 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
             evaluate "$pr_number" "$head_sha" "$pr_url"
           else
-            api_get "/repos/$repo/pulls?state=open&per_page=100" | python3 -c '
-              import json, sys
-              for p in json.load(sys.stdin):
-                  print(p["number"], p["head"]["sha"], p["html_url"])
-            ' | while read -r prn sha prurl; do evaluate "$prn" "$sha" "$prurl"; done
+            for prn in $(api_get "/repos/$repo/pulls?state=open&per_page=100" | grep -oE '"number": *[0-9]+' | grep -oE '[0-9]+'); do
+              prsha="$(api_get "/repos/$repo/pulls/$prn" | grep -oE '"head": *\{[^}]*' | grep -oE '"sha": *"[0-9a-f]{40}"' | head -1 | grep -oE '[0-9a-f]{40}' || true)"
+              [ -n "$prsha" ] || continue
+              evaluate "$prn" "$prsha" "https://github.com/$repo/pull/$prn"
+            done
           fi
