@@ -151,3 +151,26 @@ jobs:
       with:
         name: license-report
         path: license-report.txt
+  # all_ok merge gate — Global decision DevelApp-Repo-Global#100, tracking #103, phase 2
+  # (same wiring as LocalTaskhandler #176). needs: [every job in this workflow]; jobs
+  # with main/tag/dispatch-only if-conditions report 'skipped' on PRs, so the assertion
+  # fails on failure/cancelled but allows skipped — it means "nothing that ran failed".
+  # !cancelled() keeps this gate RED (not skipped) when a needed job fails. A standalone
+  # all-ok.yml workflow can never gate anything (GitHub has no cross-workflow needs:) —
+  # that placeholder was deleted with this commit. NOTE: a needed job that never starts
+  # (queued on an unavailable runner) keeps this gate queued too — by design.
+  all_ok:
+    name: all_ok (security)
+    needs: [dependency-scan, codeql-analysis, license-scan]
+    if: ${{ !cancelled() }}
+    runs-on: [self-hosted, z13-a-linux]
+    steps:
+      - name: Assert no job in this workflow failed
+        run: |
+          results='${{ toJSON(needs.*.result) }}'
+          echo "needed job results: $results"
+          if printf '%s' "$results" | grep -qE '"(failure|cancelled)"'; then
+            echo "::error::a needed job failed or was cancelled"
+            exit 1
+          fi
+          echo "all_ok: no job in this workflow failed"
