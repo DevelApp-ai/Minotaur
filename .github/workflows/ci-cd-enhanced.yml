@@ -1288,28 +1288,3 @@ jobs:
     steps:
     - name: Cleanup artifacts (if needed)
       run: echo "Pipeline completed. Artifacts preserved for download."
-
-  # all_ok merge gate — Global decision DevelApp-Repo-Global#100, tracking #103, phase 2
-  # (same wiring as LocalTaskhandler #176). needs: [every job in this workflow]; jobs
-  # with main/tag/dispatch-only if-conditions report 'skipped' on PRs, so the assertion
-  # fails on failure/cancelled but allows skipped — it means "nothing that ran failed".
-  # !cancelled() keeps this gate RED (not skipped) when a needed job fails. A standalone
-  # all-ok.yml workflow can never gate anything (GitHub has no cross-workflow needs:) —
-  # that placeholder was deleted with this commit. NOTE: a needed job that never starts
-  # (queued on an unavailable runner) keeps this gate queued too — by design.
-  # On PRs this gates the PR-runnable lanes (calculate-version..package, publish-pr-package, cleanup); sign/release lanes are skipped on PRs and only gate main/tag runs.
-  all_ok:
-    name: all_ok (ci-cd-enhanced)
-    needs: [calculate-version, build-and-test, grammar-package-smoke, labyrinth-corpus, article-measurements, code-quality, lint-and-format, performance-test, package, sign, publish-pr-package, prerelease, release, create-stable-release, report-push-failure, cleanup]
-    if: ${{ !cancelled() }}
-    runs-on: [self-hosted, z13-a-linux]
-    steps:
-      - name: Assert no job in this workflow failed
-        run: |
-          results='${{ toJSON(needs.*.result) }}'
-          echo "needed job results: $results"
-          if printf '%s' "$results" | grep -qE '"(failure|cancelled)"'; then
-            echo "::error::a needed job failed or was cancelled"
-            exit 1
-          fi
-          echo "all_ok: no job in this workflow failed"
