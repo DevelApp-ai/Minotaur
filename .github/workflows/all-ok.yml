@@ -22,6 +22,8 @@ jobs:
   reconcile:
     runs-on: [self-hosted, z13-a-linux]
     timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Reconcile all_ok status
         run: |
