@@ -29,7 +29,7 @@ env:
 
 jobs:
   publish-win-x64:
-    runs-on: windows-latest
+    runs-on: [self-hosted, z13-a]
     env:
       NUGET_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:

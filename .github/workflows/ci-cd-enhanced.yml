@@ -2,7 +2,7 @@ name: CI/CD Pipeline
 
 # Publishing is signed with Certum cloud code signing (org decisions
 # DevelApp-ai/DevelApp-Repo-Global#38 + #73, incl. the SHA-256 amendment,
-# 2026-11-12): on non-PR runs the sign job (windows-latest) signs the packed
+# 2026-11-12): on non-PR runs the sign job (self-hosted z13-a) signs the packed
 # .nupkg via 'dotnet nuget sign --certificate-fingerprint <SHA-256
 # fingerprint> --timestamper http://time.certum.pl' and gates on
 # 'dotnet nuget verify' BEFORE anything is published; the prerelease and
@@ -876,7 +876,7 @@ jobs:
 
   sign:
     name: Sign NuGet package (Certum cloud)
-    runs-on: windows-latest
+    runs-on: [self-hosted, z13-a]
     needs: [calculate-version, package]
     # Non-PR runs only (org decisions #38 + #73): branch pushes (main stable,
     # develop/feature prereleases), release events and manual dispatches are
