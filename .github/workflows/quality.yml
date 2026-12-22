@@ -7,11 +7,11 @@ permissions:
   contents: read
   pull-requests: write
 
-# PROBE BRANCH ONLY - generation 2: extract the actual failed tests from
-# the z13-a dotnet test run (gen 1 proved restore+build green, test red).
+# PROBE BRANCH ONLY - generation 3: confirm the CRLF hypothesis and validate
+# the fix (LF checkout of docs/corpus) in one shot.
 jobs:
-  z5-diag:
-    name: z5-diag
+  z6-crlf:
+    name: z6-crlf
     runs-on: [self-hosted, z13-a]
     timeout-minutes: 30
     env:
@@ -26,33 +26,34 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
-      - name: Restore + build + test with failure extraction
+      - name: CRLF hypothesis check + LF re-checkout + targeted test rerun
         shell: bash
         run: |
           set +e
-          dotnet restore src/Minotaur.sln > /tmp/restore.log 2>&1
-          echo "restore rc=$?"
-          dotnet build src/Minotaur.sln --no-restore --configuration Release > /tmp/build.log 2>&1
-          echo "build rc=$?"
-          dotnet test src/Minotaur.sln --no-build --configuration Release > /tmp/test.log 2>&1
-          trc=$?
-          echo "test rc=$trc"
-          set -e
           {
-            echo "**diag z5 - restore/build/test rc + failed tests on z13-a**"
+            echo "**diag z6 - CRLF hypothesis check**"
             echo
-            echo "failed test summary lines:"
-            grep -E "^\s+Failed [A-Za-z]|Failed!|Failed: |error :" /tmp/test.log | head -30 || echo "(no Failed lines found)"
+            echo "git config core.autocrlf (workspace): $(git config core.autocrlf || echo unset)"
+            echo "git config --global: $(git config --global core.autocrlf || echo unset)"
+            echo "git config --system: $(git config --system core.autocrlf || echo unset)"
             echo
-            echo "first failure context:"
-            grep -B 3 -A 30 -m 1 -E "^\s+Failed [A-Za-z]" /tmp/test.log || true
+            echo "corpus file first line bytes:"
+            head -1 docs/corpus/issue-127/config-small.txt | od -c | head -3
+            echo "CR count in corpus file: $(tr -dc '\r' < docs/corpus/issue-127/config-small.txt | wc -c)"
             echo
-            echo "error lines:"
-            grep -iE "error" /tmp/test.log | head -20 || echo "(none)"
-            echo
-            echo "test log tail:"
-            tail -c 2000 /tmp/test.log
+            echo "re-checking out docs/corpus with core.autocrlf=false..."
+            git -c core.autocrlf=false checkout HEAD -- docs/corpus || echo "git re-checkout failed"
+            echo "CR count after LF re-checkout: $(tr -dc '\r' < docs/corpus/issue-127/config-small.txt | wc -c)"
           } > /tmp/body.txt
+          dotnet restore src/Minotaur.sln > /tmp/restore.log 2>&1
+          echo "restore rc=$?" >> /tmp/body.txt
+          dotnet build src/Minotaur.sln --no-restore --configuration Release > /tmp/build.log 2>&1
+          echo "build rc=$?" >> /tmp/body.txt
+          dotnet test src/Minotaur.sln --no-build --configuration Release --filter "FullyQualifiedName~ParserRuntimeBenchmarkTests" > /tmp/test.log 2>&1
+          trc=$?
+          echo "targeted test rc=$trc" >> /tmp/body.txt
+          { echo; echo "targeted test summary:"; grep -E "^\s+(Failed|Passed) |Failed!|Passed!" /tmp/test.log | head -15; echo; echo "targeted tail:"; tail -c 1200 /tmp/test.log; } >> /tmp/body.txt
+          set -e
           esc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n' ' ' | tr -d '\r'; }
           curl -sS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues/335/comments" -d "{\"body\":\"$(esc "$(cat /tmp/body.txt)")\"}" > /dev/null 2>&1 || echo "comment channel failed"
           exit 0
