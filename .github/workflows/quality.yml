@@ -1,209 +1,133 @@
-name: Code Quality Checks
+name: quality
+
+on:
+  pull_request:
 
 permissions:
   contents: read
-  packages: read
+  pull-requests: write
 
-on:
-  push:
-    branches: [ main, develop, 'copilot/**' ]
-  pull_request:
-    branches: [ main, develop ]
-
-env:
-  # Org decision #8: GitHub Packages reads authenticate with the org
-  # secret, falling back to GITHUB_TOKEN (packages: read). Plain GITHUB_TOKEN
-  # 403s persistently on windows runners (NU1301, see #216); the sbob lanes
-  # (sbob-choco.yml) already use this form.
-  NUGET_AUTH_TOKEN: ${{ secrets.PACKAGES_READ_TOKEN || github.token }}
-
+# PROBE BRANCH ONLY - bisect of the Multi-Platform Build Test (z13-a) failure
+# on PR #331. Each job runs one more step of the lane on the z13-a runner and
+# posts its captured output tail to probe PR #335 on failure. Discard after.
 jobs:
-  code-metrics:
-    name: Code Metrics and Analysis
-    runs-on: ubuntu-latest
-    
-    steps:
-    - name: Checkout code
-      uses: actions/checkout@v5
-      with:
-        fetch-depth: 0  # Full history for better analysis
-    
-    - name: Setup .NET
-      uses: actions/setup-dotnet@v5
-      with:
-        dotnet-version: '8.0.x'
-    
-    - name: Restore dependencies
-      run: |
-        # Retry: GitHub Packages restore intermittently fails (NU1301) on Windows runners
-        dotnet restore src/Minotaur.sln || (sleep 20 && dotnet restore src/Minotaur.sln) || (sleep 40 && dotnet restore src/Minotaur.sln)
-    
-    - name: Build solution
-      run: dotnet build src/Minotaur.sln --no-restore --configuration Release
-    
-    - name: Install code analysis tools
-      run: |
-        dotnet tool install --global dotnet-reportgenerator-globaltool
-        dotnet tool install --global dotnet-counters
-    
-    - name: Run tests with coverage
-      run: |
-        dotnet test src/Minotaur.sln --configuration Release --collect:"XPlat Code Coverage" --results-directory ./TestResults/ --logger "trx;LogFileName=test-results.trx" || echo "No test projects found"
-    
-    - name: Check for coverage files
-      id: coverage_check
-      run: |
-        if find ./TestResults -name "coverage.cobertura.xml" -type f | grep -q .; then
-          echo "coverage_found=true" >> $GITHUB_OUTPUT
-        else
-          echo "coverage_found=false" >> $GITHUB_OUTPUT
-          echo "::notice::No coverage files found. When adding test projects, ensure they include the coverlet.collector NuGet package for coverage collection."
-        fi
-    
-    - name: Generate coverage report
-      if: steps.coverage_check.outputs.coverage_found == 'true'
-      run: |
-        reportgenerator "-reports:./TestResults/**/coverage.cobertura.xml" "-targetdir:./CoverageReport" "-reporttypes:Html;JsonSummary"
-    
-    - name: Upload coverage report
-      if: steps.coverage_check.outputs.coverage_found == 'true'
-      uses: actions/upload-artifact@v6
-      with:
-        name: coverage-report
-        path: ./CoverageReport/
-    
-    - name: Check coverage threshold
-      if: steps.coverage_check.outputs.coverage_found == 'true'
-      run: |
-        if [ -f "./CoverageReport/Summary.json" ]; then
-          coverage=$(cat ./CoverageReport/Summary.json | grep -o '"coverage":[0-9.]*' | cut -d':' -f2)
-          echo "Code coverage: $coverage%"
-          if (( $(echo "$coverage < 70" | bc -l) )); then
-            echo "::warning::Code coverage ($coverage%) is below the recommended threshold of 70%"
-          fi
-        fi
-
-  documentation-check:
-    name: Documentation Quality Check
-    runs-on: ubuntu-latest
-    
-    steps:
-    - name: Checkout code
-      uses: actions/checkout@v5
-    
-    - name: Setup .NET
-      uses: actions/setup-dotnet@v5
-      with:
-        dotnet-version: '8.0.x'
-    
-    - name: Install documentation tools
-      run: |
-        dotnet tool install --global xmldocmd
-    
-    - name: Restore dependencies
-      run: |
-        # Retry: GitHub Packages restore intermittently fails (NU1301) on Windows runners
-        dotnet restore src/Minotaur.sln || (sleep 20 && dotnet restore src/Minotaur.sln) || (sleep 40 && dotnet restore src/Minotaur.sln)
-    
-    - name: Build solution
-      run: dotnet build src/Minotaur.sln --no-restore --configuration Release
-    
-    - name: Check XML documentation
-      run: |
-        find src -name "*.cs" -type f | xargs grep -L "///" | tee undocumented-files.txt || true
-        if [ -s undocumented-files.txt ]; then
-          echo "::warning::Found files without XML documentation comments:"
-          cat undocumented-files.txt
-        fi
-    
-    - name: Validate README links
-      run: |
-        if command -v markdown-link-check &> /dev/null; then
-          markdown-link-check src/README.md || echo "::warning::Some links in README may be broken"
-        else
-          echo "Skipping link check - markdown-link-check not available"
-        fi
-
-  performance-baseline:
-    name: Performance Baseline
-    runs-on: ubuntu-latest
-    
-    steps:
-    - name: Checkout code
-      uses: actions/checkout@v5
-    
-    - name: Setup .NET
-      uses: actions/setup-dotnet@v5
-      with:
-        dotnet-version: '8.0.x'
-    
-    - name: Restore dependencies
-      run: |
-        # Retry: GitHub Packages restore intermittently fails (NU1301) on Windows runners
-        dotnet restore src/Minotaur.sln || (sleep 20 && dotnet restore src/Minotaur.sln) || (sleep 40 && dotnet restore src/Minotaur.sln)
-    
-    - name: Build solution
-      run: dotnet build src/Minotaur.sln --no-restore --configuration Release
-    
-    - name: Run performance tests
-      run: |
-        if [ -d "src/StepParser.Demo" ]; then
-          cd src/StepParser.Demo
-          echo "Running demo application for performance baseline..."
-          timeout 60s dotnet run --configuration Release 2>&1 | tee ../../performance-log.txt || true
-        else
-          echo "No demo projects found for performance testing" | tee performance-log.txt
-        fi
-    
-    - name: Upload performance log
-      uses: actions/upload-artifact@v6
-      with:
-        name: performance-log
-        path: performance-log.txt
-
-  build-matrix:
-    name: Multi-Platform Build Test
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: [ubuntu-latest, z13-a, macos-latest]
-        dotnet-version: ['8.0.x']
-    # NuGet.config declares the DevelApp-ai GitHub Packages feed with
-    # %NUGET_AUTH_TOKEN% credentials - without this env the restore on z13-a
-    # burns the whole NU1301 retry ladder (~90s) unauthenticated and fails
-    # (first z13-a run 2026-12-22). Same wiring as the green build-and-test
-    # lane in ci-cd-enhanced.yml.
+  z1-setup:
+    name: z1-setup
+    runs-on: [self-hosted, z13-a]
+    timeout-minutes: 30
     env:
       NUGET_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
     steps:
-    - name: Checkout code
-      uses: actions/checkout@v5
-    
-    - name: Setup .NET
-      uses: actions/setup-dotnet@v5
-      with:
-        dotnet-version: ${{ matrix.dotnet-version }}
-    
-    - name: Restore dependencies
-      run: |
-        # Retry: GitHub Packages restore intermittently fails (NU1301) on Windows runners
-        dotnet restore src/Minotaur.sln || (sleep 20 && dotnet restore src/Minotaur.sln) || (sleep 40 && dotnet restore src/Minotaur.sln)
-    
-    - name: Build solution
-      run: dotnet build src/Minotaur.sln --no-restore --configuration Release
-    
-    - name: Run tests
-      shell: bash
-      run: |
-        # Surface failed tests as GitHub annotations: on the public job page the
-        # raw log requires sign-in, but annotations are visible to everyone
-        set +e
-        dotnet test src/Minotaur.sln --no-build --configuration Release --verbosity normal 2>&1 | tee /tmp/test-output.txt
-        test_exit=${PIPESTATUS[0]}
-        set -e
-        if [ "$test_exit" -ne 0 ]; then
-          grep -E '^\s+Failed [A-Za-z]' /tmp/test-output.txt | head -10 | while IFS= read -r line; do
-            printf '::error title=Failed test::%s\n' "$(printf '%s' "$line" | sed 's/^[[:space:]]*//' | tr -d '\r' | head -c 240)"
-          done
-          exit "$test_exit"
-        fi
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+  z2-restore:
+    name: z2-restore
+    runs-on: [self-hosted, z13-a]
+    timeout-minutes: 30
+    env:
+      NUGET_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+      - name: Restore dependencies
+        shell: bash
+        run: |
+          esc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n' ' ' | tr -d '\r'; }
+          post() {
+            local tag="$1" file="$2"
+            { echo "**diag $tag failed - captured output tail**"; echo; echo '~~~'; tail -c 6000 "$file" 2>/dev/null || echo "(no capture file)"; echo '~~~'; } > /tmp/body.txt
+            curl -sS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues/335/comments" -d "{\"body\":\"$(esc "$(cat /tmp/body.txt)")\"}" > /dev/null 2>&1 || echo "comment channel failed"
+          }
+          dotnet restore src/Minotaur.sln > /tmp/restore.log 2>&1 || { rc=$?; post restore /tmp/restore.log; echo "restore exited $rc"; exit $rc; }
+  z3-build:
+    name: z3-build
+    runs-on: [self-hosted, z13-a]
+    timeout-minutes: 30
+    env:
+      NUGET_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+      - name: Restore dependencies
+        shell: bash
+        run: |
+          esc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n' ' ' | tr -d '\r'; }
+          post() {
+            local tag="$1" file="$2"
+            { echo "**diag $tag failed - captured output tail**"; echo; echo '~~~'; tail -c 6000 "$file" 2>/dev/null || echo "(no capture file)"; echo '~~~'; } > /tmp/body.txt
+            curl -sS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues/335/comments" -d "{\"body\":\"$(esc "$(cat /tmp/body.txt)")\"}" > /dev/null 2>&1 || echo "comment channel failed"
+          }
+          dotnet restore src/Minotaur.sln > /tmp/restore.log 2>&1 || { rc=$?; post restore /tmp/restore.log; echo "restore exited $rc"; exit $rc; }
+      - name: Build solution
+        shell: bash
+        run: |
+          esc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n' ' ' | tr -d '\r'; }
+          post() {
+            local tag="$1" file="$2"
+            { echo "**diag $tag failed - captured output tail**"; echo; echo '~~~'; tail -c 6000 "$file" 2>/dev/null || echo "(no capture file)"; echo '~~~'; } > /tmp/body.txt
+            curl -sS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues/335/comments" -d "{\"body\":\"$(esc "$(cat /tmp/body.txt)")\"}" > /dev/null 2>&1 || echo "comment channel failed"
+          }
+          dotnet build src/Minotaur.sln --no-restore --configuration Release > /tmp/build.log 2>&1 || { rc=$?; post build /tmp/build.log; echo "build exited $rc"; exit $rc; }
+  z4-test:
+    name: z4-test
+    runs-on: [self-hosted, z13-a]
+    timeout-minutes: 30
+    env:
+      NUGET_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+      - name: Restore dependencies
+        shell: bash
+        run: |
+          esc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n' ' ' | tr -d '\r'; }
+          post() {
+            local tag="$1" file="$2"
+            { echo "**diag $tag failed - captured output tail**"; echo; echo '~~~'; tail -c 6000 "$file" 2>/dev/null || echo "(no capture file)"; echo '~~~'; } > /tmp/body.txt
+            curl -sS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues/335/comments" -d "{\"body\":\"$(esc "$(cat /tmp/body.txt)")\"}" > /dev/null 2>&1 || echo "comment channel failed"
+          }
+          dotnet restore src/Minotaur.sln > /tmp/restore.log 2>&1 || { rc=$?; post restore /tmp/restore.log; echo "restore exited $rc"; exit $rc; }
+      - name: Build solution
+        shell: bash
+        run: |
+          esc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n' ' ' | tr -d '\r'; }
+          post() {
+            local tag="$1" file="$2"
+            { echo "**diag $tag failed - captured output tail**"; echo; echo '~~~'; tail -c 6000 "$file" 2>/dev/null || echo "(no capture file)"; echo '~~~'; } > /tmp/body.txt
+            curl -sS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues/335/comments" -d "{\"body\":\"$(esc "$(cat /tmp/body.txt)")\"}" > /dev/null 2>&1 || echo "comment channel failed"
+          }
+          dotnet build src/Minotaur.sln --no-restore --configuration Release > /tmp/build.log 2>&1 || { rc=$?; post build /tmp/build.log; echo "build exited $rc"; exit $rc; }
+      - name: Run tests
+        shell: bash
+        run: |
+          esc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n' ' ' | tr -d '\r'; }
+          post() {
+            local tag="$1" file="$2"
+            { echo "**diag $tag failed - captured output tail**"; echo; echo '~~~'; tail -c 6000 "$file" 2>/dev/null || echo "(no capture file)"; echo '~~~'; } > /tmp/body.txt
+            curl -sS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues/335/comments" -d "{\"body\":\"$(esc "$(cat /tmp/body.txt)")\"}" > /dev/null 2>&1 || echo "comment channel failed"
+          }
+          dotnet test src/Minotaur.sln --no-build --configuration Release > /tmp/test.log 2>&1 || { rc=$?; post test /tmp/test.log; echo "test exited $rc"; exit $rc; }
