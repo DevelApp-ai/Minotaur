@@ -1,3 +1,4 @@
+# 2026-12-22 fresh-run trigger after z13-a provisioning + chocolatey ACL fix (comment only, no functional change).
 name: sbob-choco
 
 # M6 choco lane (SBOB-Forge TDS 10.3): build, verify, and ship the Chocolatey
