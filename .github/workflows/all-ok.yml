@@ -3,13 +3,38 @@ name: all-ok
 # Single all_ok merge gate - Global decision #100/#103.
 # Evaluates every check run on the PR head sha and writes ONE commit status
 # context "all_ok". Branch protection requires only this status.
-# Triggers: pull_request (immediate), cron every 5 min (active once merged to
-# the default branch), workflow_dispatch (instant manual re-check).
+#
+# v5 race-lane migration (Lars decision 2026-12-18: automatic hosted fallback
+# everywhere; LocalTaskhandler PR #177 is the reference). The reconcile job is
+# pure GitHub API calls (curl/awk/sed), so it runs HOSTED: the merge gate must
+# not depend on a Z13 machine being online. Proven failure mode of the old
+# layout: with the reconciler on [self-hosted, z13-a-linux] and the machine
+# offline (2026-12-18 ~09:00 onward), the pull_request-triggered reconcile
+# posted "pending" before sibling workflows registered their check runs, the
+# 5-min cron could never run, and every open PR sat with a stuck pending
+# all_ok - the whole repo was unmergeable while all hosted lanes were green.
+#
+# Triggers:
+#   pull_request    - immediate early evaluation (posts pending while checks run)
+#   check_run       - re-evaluate when any check completes; event-driven
+#                     replacement for the 5-min cron, so the final verdict
+#                     lands within seconds of the last check finishing and
+#                     works with every Z13 machine off
+#   schedule        - daily hosted backstop (self-heals anything missed)
+#   workflow_dispatch - instant manual re-check
+# Every non-pull_request path loops over ALL open PRs, so a single event
+# (including this workflow's own first run after merge) heals every PR.
+#
+# concurrency: check_run bursts (10+ completions per push) are debounced;
+# only the latest evaluation runs, and the last event always carries the
+# final state, so no verdict is lost.
 
 on:
   pull_request:
+  check_run:
+    types: [completed]
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "30 4 * * *"
   workflow_dispatch:
 
 permissions:
@@ -18,9 +43,13 @@ permissions:
   checks: read
   statuses: write
 
+concurrency:
+  group: all-ok-reconcile
+  cancel-in-progress: true
+
 jobs:
   reconcile:
-    runs-on: [self-hosted, z13-a-linux]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
@@ -49,7 +78,7 @@ jobs:
             exit 1
           }
 
-          command -v curl > /dev/null 2>&1 || { echo "::error::curl not found on the z13-a-linux runner"; exit 1; }
+          command -v curl > /dev/null 2>&1 || { echo "::error::curl not found on the runner"; exit 1; }
 
           api_get() {
             local path="$1" resp code body
