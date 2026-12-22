@@ -175,6 +175,14 @@ jobs:
     # lane in ci-cd-enhanced.yml.
     env:
       NUGET_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # Locale pin (probe PR #335, z7 generation, 2026-12-22): z13-a runs under
+      # da-DK and the corpus generator/parser formats decimals culture-dependent
+      # - "110,5" vs the committed corpus "110.5" - failing both
+      # ParserRuntimeBenchmarkTests corpus lanes (780/787 otherwise green).
+      # Hosted runners are effectively invariant; pin the lane so it does not
+      # depend on the runner machine's locale. Deeper fix (invariant
+      # formatting in the generator itself) tracked separately.
+      DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: '1'
     steps:
     - name: Checkout code
       uses: actions/checkout@v5
