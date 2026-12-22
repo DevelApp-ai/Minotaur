@@ -168,7 +168,13 @@ jobs:
       matrix:
         os: [ubuntu-latest, z13-a, macos-latest]
         dotnet-version: ['8.0.x']
-    
+    # NuGet.config declares the DevelApp-ai GitHub Packages feed with
+    # %NUGET_AUTH_TOKEN% credentials - without this env the restore on z13-a
+    # burns the whole NU1301 retry ladder (~90s) unauthenticated and fails
+    # (first z13-a run 2026-12-22). Same wiring as the green build-and-test
+    # lane in ci-cd-enhanced.yml.
+    env:
+      NUGET_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
     - name: Checkout code
       uses: actions/checkout@v5
