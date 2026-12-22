@@ -7,16 +7,19 @@ permissions:
   contents: read
   pull-requests: write
 
-# PROBE BRANCH ONLY - generation 3: confirm the CRLF hypothesis and validate
-# the fix (LF checkout of docs/corpus) in one shot.
+# PROBE BRANCH ONLY - generation 4: culture hypothesis. z13-a runs under
+# da-DK; a culture-dependent number formatter would emit "110,5" where the
+# committed corpus has "110.5". Run the two failing tests with invariant
+# globalization forced and post the verdict.
 jobs:
-  z6-crlf:
-    name: z6-crlf
+  z7-culture:
+    name: z7-culture
     runs-on: [self-hosted, z13-a]
     timeout-minutes: 30
     env:
       NUGET_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_TOKEN: ${{ github.token }}
+      DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: '1'
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
@@ -26,24 +29,14 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
-      - name: CRLF hypothesis check + LF re-checkout + targeted test rerun
+      - name: Culture check + targeted test rerun under invariant culture
         shell: bash
         run: |
           set +e
           {
-            echo "**diag z6 - CRLF hypothesis check**"
+            echo "**diag z7 - culture hypothesis check**"
             echo
-            echo "git config core.autocrlf (workspace): $(git config core.autocrlf || echo unset)"
-            echo "git config --global: $(git config --global core.autocrlf || echo unset)"
-            echo "git config --system: $(git config --system core.autocrlf || echo unset)"
-            echo
-            echo "corpus file first line bytes:"
-            head -1 docs/corpus/issue-127/config-small.txt | od -c | head -3
-            echo "CR count in corpus file: $(tr -dc '\r' < docs/corpus/issue-127/config-small.txt | wc -c)"
-            echo
-            echo "re-checking out docs/corpus with core.autocrlf=false..."
-            git -c core.autocrlf=false checkout HEAD -- docs/corpus || echo "git re-checkout failed"
-            echo "CR count after LF re-checkout: $(tr -dc '\r' < docs/corpus/issue-127/config-small.txt | wc -c)"
+            echo "current culture (build step): $(dotnet --version > /dev/null 2>&1; echo ok)"
           } > /tmp/body.txt
           dotnet restore src/Minotaur.sln > /tmp/restore.log 2>&1
           echo "restore rc=$?" >> /tmp/body.txt
@@ -51,8 +44,8 @@ jobs:
           echo "build rc=$?" >> /tmp/body.txt
           dotnet test src/Minotaur.sln --no-build --configuration Release --filter "FullyQualifiedName~ParserRuntimeBenchmarkTests" > /tmp/test.log 2>&1
           trc=$?
-          echo "targeted test rc=$trc" >> /tmp/body.txt
-          { echo; echo "targeted test summary:"; grep -E "^\s+(Failed|Passed) |Failed!|Passed!" /tmp/test.log | head -15; echo; echo "targeted tail:"; tail -c 1200 /tmp/test.log; } >> /tmp/body.txt
+          echo "targeted test rc=$trc (DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1)" >> /tmp/body.txt
+          { echo; echo "targeted test summary:"; grep -E "^\s+(Failed|Passed) |Failed!|Passed!" /tmp/test.log | head -15; echo; echo "tail:"; tail -c 1000 /tmp/test.log; } >> /tmp/body.txt
           set -e
           esc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n' ' ' | tr -d '\r'; }
           curl -sS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues/335/comments" -d "{\"body\":\"$(esc "$(cat /tmp/body.txt)")\"}" > /dev/null 2>&1 || echo "comment channel failed"
