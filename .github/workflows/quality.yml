@@ -7,12 +7,11 @@ permissions:
   contents: read
   pull-requests: write
 
-# PROBE BRANCH ONLY - bisect of the Multi-Platform Build Test (z13-a) failure
-# on PR #331. Each job runs one more step of the lane on the z13-a runner and
-# posts its captured output tail to probe PR #335 on failure. Discard after.
+# PROBE BRANCH ONLY - generation 2: extract the actual failed tests from
+# the z13-a dotnet test run (gen 1 proved restore+build green, test red).
 jobs:
-  z1-setup:
-    name: z1-setup
+  z5-diag:
+    name: z5-diag
     runs-on: [self-hosted, z13-a]
     timeout-minutes: 30
     env:
@@ -26,108 +25,34 @@ jobs:
         uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '8.0.x'
-  z2-restore:
-    name: z2-restore
-    runs-on: [self-hosted, z13-a]
-    timeout-minutes: 30
-    env:
-      NUGET_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v5
 
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: '8.0.x'
-      - name: Restore dependencies
+      - name: Restore + build + test with failure extraction
         shell: bash
         run: |
+          set +e
+          dotnet restore src/Minotaur.sln > /tmp/restore.log 2>&1
+          echo "restore rc=$?"
+          dotnet build src/Minotaur.sln --no-restore --configuration Release > /tmp/build.log 2>&1
+          echo "build rc=$?"
+          dotnet test src/Minotaur.sln --no-build --configuration Release > /tmp/test.log 2>&1
+          trc=$?
+          echo "test rc=$trc"
+          set -e
+          {
+            echo "**diag z5 - restore/build/test rc + failed tests on z13-a**"
+            echo
+            echo "failed test summary lines:"
+            grep -E "^\s+Failed [A-Za-z]|Failed!|Failed: |error :" /tmp/test.log | head -30 || echo "(no Failed lines found)"
+            echo
+            echo "first failure context:"
+            grep -B 3 -A 30 -m 1 -E "^\s+Failed [A-Za-z]" /tmp/test.log || true
+            echo
+            echo "error lines:"
+            grep -iE "error" /tmp/test.log | head -20 || echo "(none)"
+            echo
+            echo "test log tail:"
+            tail -c 2000 /tmp/test.log
+          } > /tmp/body.txt
           esc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n' ' ' | tr -d '\r'; }
-          post() {
-            local tag="$1" file="$2"
-            { echo "**diag $tag failed - captured output tail**"; echo; echo '~~~'; tail -c 6000 "$file" 2>/dev/null || echo "(no capture file)"; echo '~~~'; } > /tmp/body.txt
-            curl -sS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues/335/comments" -d "{\"body\":\"$(esc "$(cat /tmp/body.txt)")\"}" > /dev/null 2>&1 || echo "comment channel failed"
-          }
-          dotnet restore src/Minotaur.sln > /tmp/restore.log 2>&1 || { rc=$?; post restore /tmp/restore.log; echo "restore exited $rc"; exit $rc; }
-  z3-build:
-    name: z3-build
-    runs-on: [self-hosted, z13-a]
-    timeout-minutes: 30
-    env:
-      NUGET_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v5
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: '8.0.x'
-      - name: Restore dependencies
-        shell: bash
-        run: |
-          esc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n' ' ' | tr -d '\r'; }
-          post() {
-            local tag="$1" file="$2"
-            { echo "**diag $tag failed - captured output tail**"; echo; echo '~~~'; tail -c 6000 "$file" 2>/dev/null || echo "(no capture file)"; echo '~~~'; } > /tmp/body.txt
-            curl -sS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues/335/comments" -d "{\"body\":\"$(esc "$(cat /tmp/body.txt)")\"}" > /dev/null 2>&1 || echo "comment channel failed"
-          }
-          dotnet restore src/Minotaur.sln > /tmp/restore.log 2>&1 || { rc=$?; post restore /tmp/restore.log; echo "restore exited $rc"; exit $rc; }
-      - name: Build solution
-        shell: bash
-        run: |
-          esc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n' ' ' | tr -d '\r'; }
-          post() {
-            local tag="$1" file="$2"
-            { echo "**diag $tag failed - captured output tail**"; echo; echo '~~~'; tail -c 6000 "$file" 2>/dev/null || echo "(no capture file)"; echo '~~~'; } > /tmp/body.txt
-            curl -sS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues/335/comments" -d "{\"body\":\"$(esc "$(cat /tmp/body.txt)")\"}" > /dev/null 2>&1 || echo "comment channel failed"
-          }
-          dotnet build src/Minotaur.sln --no-restore --configuration Release > /tmp/build.log 2>&1 || { rc=$?; post build /tmp/build.log; echo "build exited $rc"; exit $rc; }
-  z4-test:
-    name: z4-test
-    runs-on: [self-hosted, z13-a]
-    timeout-minutes: 30
-    env:
-      NUGET_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v5
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: '8.0.x'
-      - name: Restore dependencies
-        shell: bash
-        run: |
-          esc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n' ' ' | tr -d '\r'; }
-          post() {
-            local tag="$1" file="$2"
-            { echo "**diag $tag failed - captured output tail**"; echo; echo '~~~'; tail -c 6000 "$file" 2>/dev/null || echo "(no capture file)"; echo '~~~'; } > /tmp/body.txt
-            curl -sS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues/335/comments" -d "{\"body\":\"$(esc "$(cat /tmp/body.txt)")\"}" > /dev/null 2>&1 || echo "comment channel failed"
-          }
-          dotnet restore src/Minotaur.sln > /tmp/restore.log 2>&1 || { rc=$?; post restore /tmp/restore.log; echo "restore exited $rc"; exit $rc; }
-      - name: Build solution
-        shell: bash
-        run: |
-          esc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n' ' ' | tr -d '\r'; }
-          post() {
-            local tag="$1" file="$2"
-            { echo "**diag $tag failed - captured output tail**"; echo; echo '~~~'; tail -c 6000 "$file" 2>/dev/null || echo "(no capture file)"; echo '~~~'; } > /tmp/body.txt
-            curl -sS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues/335/comments" -d "{\"body\":\"$(esc "$(cat /tmp/body.txt)")\"}" > /dev/null 2>&1 || echo "comment channel failed"
-          }
-          dotnet build src/Minotaur.sln --no-restore --configuration Release > /tmp/build.log 2>&1 || { rc=$?; post build /tmp/build.log; echo "build exited $rc"; exit $rc; }
-      - name: Run tests
-        shell: bash
-        run: |
-          esc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n' ' ' | tr -d '\r'; }
-          post() {
-            local tag="$1" file="$2"
-            { echo "**diag $tag failed - captured output tail**"; echo; echo '~~~'; tail -c 6000 "$file" 2>/dev/null || echo "(no capture file)"; echo '~~~'; } > /tmp/body.txt
-            curl -sS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues/335/comments" -d "{\"body\":\"$(esc "$(cat /tmp/body.txt)")\"}" > /dev/null 2>&1 || echo "comment channel failed"
-          }
-          dotnet test src/Minotaur.sln --no-build --configuration Release > /tmp/test.log 2>&1 || { rc=$?; post test /tmp/test.log; echo "test exited $rc"; exit $rc; }
+          curl -sS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues/335/comments" -d "{\"body\":\"$(esc "$(cat /tmp/body.txt)")\"}" > /dev/null 2>&1 || echo "comment channel failed"
+          exit 0
