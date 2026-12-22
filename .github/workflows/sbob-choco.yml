@@ -1,3 +1,4 @@
+# 2026-12-22 fresh-run trigger after z13-a provisioning + chocolatey ACL fix (comment only, no functional change).
 name: sbob-choco
 
 # M6 choco lane (SBOB-Forge TDS 10.3): build, verify, and ship the Chocolatey
@@ -12,7 +13,7 @@ name: sbob-choco
 #     runs in --check mode — drift fails the build, the fix is re-running the
 #     generator, never hand-editing.
 #
-#   choco-pack (windows-latest) — publish the win-x64 closure of Minotaur.Demo
+#   choco-pack (self-hosted z13-a) — publish the win-x64 closure of Minotaur.Demo
 #     (DevelApp.Minotaur with its dependency tree + the demo CLI entry point),
 #     stage the committed profile at tools/sbob/ (the SBoB is DATA, not
 #     behavior: install scripts never act on it), choco pack at the
@@ -209,7 +210,7 @@ jobs:
   choco-pack:
     needs: [ bootstrap-profile ]
     if: needs.bootstrap-profile.outputs.stale != 'true'
-    runs-on: windows-latest
+    runs-on: [self-hosted, z13-a]
     steps:
       # PR head so the bootstrap job's commit (if any) is included.
       - name: Checkout
