@@ -1,14 +1,132 @@
-# all_ok merge gate - phase 1 placeholder.
-# See DevelApp-Repo-Global #100 (decision) and #103 (tracking).
-# Phase 2 wires this job into each repo PR workflow(s) with needs: [all PR jobs];
-# this standalone file is then removed where CI exists (single workflow run per PR).
-name: all_ok
+name: all-ok
+
+# Single all_ok merge gate - Global decision #100/#103.
+# Evaluates every check run on the PR head sha and writes ONE commit status
+# context "all_ok". Branch protection requires only this status.
+# Triggers: pull_request (immediate), cron every 5 min (active once merged to
+# the default branch), workflow_dispatch (instant manual re-check).
+
 on:
   pull_request:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+  checks: read
+  statuses: write
+
 jobs:
-  all_ok:
-    name: all_ok
-    runs-on: ubuntu-latest
+  reconcile:
+    runs-on: [self-hosted, z13-a-linux]
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - name: all_ok gate (placeholder)
-        run: echo "all_ok placeholder present; PR-job wiring pending (#103)"
+      - name: Reconcile all_ok status
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          api="$GITHUB_API_URL"
+          auth="Authorization: Bearer $GH_TOKEN"
+          accept="Accept: application/vnd.github+json"
+          pr_number="${{ github.event.number }}"
+          pr_url="${{ github.event.pull_request.html_url }}"
+          head_sha="${{ github.event.pull_request.head.sha }}"
+
+          esc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n' ' ' | tr -d '\r'; }
+
+          diagnose() {
+            local msg="$1" target="${2:-}"
+            echo "::error::all_ok reconciler: $msg"
+            if [ -n "$target" ]; then
+              curl -sS -X POST -H "$auth" -H "$accept" -H "Content-Type: application/json" \
+                "$api/repos/$repo/issues/$target/comments" \
+                -d '{"body":"**all_ok reconciler error**\n\n'"$(esc "$msg")"'"}' > /dev/null 2>&1 || true
+            fi
+            exit 1
+          }
+
+          command -v curl > /dev/null 2>&1 || { echo "::error::curl not found on the z13-a-linux runner"; exit 1; }
+
+          api_get() {
+            local path="$1" resp code body
+            resp="$(curl -sS -w $'\n__HTTPCODE__%{http_code}' -H "$auth" -H "$accept" "$api$path")"
+            code="${resp##*__HTTPCODE__}"
+            body="${resp%$'\n'__HTTPCODE__*}"
+            if [ "$code" -lt 200 ] || [ "$code" -ge 300 ]; then
+              diagnose "GET $path -> HTTP $code: $(printf '%s' "$body" | head -c 400)" "$pr_number"
+            fi
+            printf '%s' "$body"
+          }
+
+          api_post_status() {
+            local sha="$1" state="$2" desc="$3" url="$4" resp code body
+            resp="$(curl -sS -w $'\n__HTTPCODE__%{http_code}' -X POST -H "$auth" -H "$accept" -H "Content-Type: application/json" \
+              "$api/repos/$repo/statuses/$sha" \
+              -d '{"state":"'"$state"'","context":"all_ok","description":"'"$(esc "$desc")"'","target_url":"'"$(esc "$url")"'"}')"
+            code="${resp##*__HTTPCODE__}"
+            body="${resp%$'\n'__HTTPCODE__*}"
+            if [ "$code" -lt 200 ] || [ "$code" -ge 300 ]; then
+              diagnose "POST statuses/$sha (state=$state) -> HTTP $code: $(printf '%s' "$body" | head -c 400)" "$pr_number"
+            fi
+          }
+
+          # reads check-runs JSON on stdin, prints "state|description"
+          classify() {
+            awk '
+              BEGIN { RS = "{" }
+              {
+                if (!match($0, /"name": *"[^"]*"/)) next
+                nm = substr($0, RSTART, RLENGTH)
+                sub(/^"name": *"/, "", nm)
+                sub(/"$/, "", nm)
+                if (!match($0, /"status": *"[^"]*"/)) next
+                st = substr($0, RSTART, RLENGTH)
+                sub(/^"status": *"/, "", st)
+                sub(/"$/, "", st)
+                if (nm ~ /^all_ok/) next
+                if (nm == "reconcile") next
+                cn = "none"
+                if (match($0, /"conclusion": *(null|"[^"]*")/)) {
+                  cn = substr($0, RSTART, RLENGTH)
+                  sub(/^"conclusion": */, "", cn)
+                  gsub(/^"/, "", cn)
+                  gsub(/"$/, "", cn)
+                }
+                total++
+                if (st != "completed") running++
+                else if (cn == "failure" || cn == "cancelled" || cn == "timed_out" || cn == "startup_failure") {
+                  failed++
+                  if (nfail < 3) { fnames = fnames (nfail > 0 ? ", " : "") nm; nfail++ }
+                }
+              }
+              END {
+                if (total == 0) print "success|no checks on this PR - nothing to gate"
+                else if (running > 0) print "pending|" running " of " total " check(s) still running"
+                else if (failed > 0) print "failure|failed: " fnames
+                else print "success|all " total " check(s) green"
+              }
+            '
+          }
+
+          evaluate() {
+            local prn="$1" sha="$2" prurl="$3" result state desc
+            result="$(api_get "/repos/$repo/commits/$sha/check-runs?per_page=100" | classify)"
+            state="${result%%|*}"
+            desc="${result#*|}"
+            api_post_status "$sha" "$state" "$desc" "$prurl"
+            echo "PR #$prn ($sha): all_ok = $state ($desc)"
+          }
+
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            evaluate "$pr_number" "$head_sha" "$pr_url"
+          else
+            for prn in $(api_get "/repos/$repo/pulls?state=open&per_page=100" | grep -oE '"number": *[0-9]+' | grep -oE '[0-9]+'); do
+              prsha="$(api_get "/repos/$repo/pulls/$prn" | grep -oE '"head": *\{[^}]*' | grep -oE '"sha": *"[0-9a-f]{40}"' | head -1 | grep -oE '[0-9a-f]{40}' || true)"
+              [ -n "$prsha" ] || continue
+              evaluate "$prn" "$prsha" "https://github.com/$repo/pull/$prn"
+            done
+          fi
