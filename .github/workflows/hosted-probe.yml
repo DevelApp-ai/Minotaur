@@ -1,0 +1,37 @@
+# Scheduled hosted-availability probe for the v5 local-primary race pairs.
+# While the org's hosted Actions minutes are exhausted, every ubuntu-latest
+# job fails at the orchestrator with "The job was not started because an
+# Actions budget is preventing further use." - and shows red in PR checks.
+# This workflow exists so NO PR workflow has to attempt a hosted job to
+# find out: the tiny probe-hosted job below runs on ubuntu-latest on a
+# schedule (scheduled runs fire from MAIN only), and the local gate job
+# "hosted-fallback-armed" in each CI workflow reads its verdict via the
+# API. Budget blocked -> the hosted legs of the race pairs are SKIPPED
+# (grey), never red. Minutes back -> the next probe re-arms the hosted
+# legs within ~2h, fully automatic.
+#
+# While the budget is exhausted the probe job itself fails here in the
+# ACTIONS TAB ONLY - scheduled/dispatched runs never appear in PR checks.
+# The gate reads the raw job conclusion from the jobs API, which stays
+# "failure" when the job was never started (empirically verified
+# 2026-12-25: continue-on-error does NOT mask never-started budget
+# failures, so the gate never trusts a translated needs.result).
+name: Hosted fallback probe
+
+on:
+  schedule:
+    - cron: "23 */2 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: hosted-fallback-probe
+  cancel-in-progress: false
+
+jobs:
+  probe-hosted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - name: Hosted availability probe
+        run: echo "hosted minutes available"

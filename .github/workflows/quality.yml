@@ -18,7 +18,44 @@ env:
   NUGET_AUTH_TOKEN: ${{ secrets.PACKAGES_READ_TOKEN || github.token }}
 
 jobs:
+  hosted-fallback-armed:
+    name: hosted-fallback-armed
+    runs-on: [self-hosted, z13-a]
+    timeout-minutes: 10
+    permissions:
+      actions: read
+    outputs:
+      ran: ${{ steps.probe.outputs.ran }}
+    steps:
+      - name: Read latest hosted-probe verdict
+        id: probe
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ran=false
+          run_id="$(curl -sS -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/hosted-probe.yml/runs?per_page=1&status=completed" \
+            | grep -oE '"id": *[0-9]+' | head -1 | grep -oE '[0-9]+' || true)"
+          if [ -n "$run_id" ]; then
+            conclusion="$(curl -sS -H "Authorization: Bearer $GH_TOKEN" \
+                -H "Accept: application/vnd.github+json" \
+                "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs" \
+              | awk 'BEGIN { RS = "{" } /"name": *"probe-hosted"/ { print; exit }' \
+              | grep -oE '"conclusion": *"[^"]*"' | head -1 \
+              | sed 's/.*"conclusion": *"//; s/"' || true)"
+            echo "latest probe (run $run_id) concluded: $conclusion"
+            if [ "$conclusion" = "success" ]; then ran=true; fi
+          else
+            echo "no completed hosted-probe run yet - treating hosted as unavailable"
+          fi
+          echo "ran=$ran" >> "$GITHUB_OUTPUT"
+
   code-metrics:
+    needs: [hosted-fallback-armed]
+    if: needs.hosted-fallback-armed.outputs.ran == 'true'
     name: Code Metrics and Analysis
     runs-on: ubuntu-latest
     
@@ -84,6 +121,8 @@ jobs:
         fi
 
   documentation-check:
+    needs: [hosted-fallback-armed]
+    if: needs.hosted-fallback-armed.outputs.ran == 'true'
     name: Documentation Quality Check
     runs-on: ubuntu-latest
     
@@ -125,6 +164,8 @@ jobs:
         fi
 
   performance-baseline:
+    needs: [hosted-fallback-armed]
+    if: needs.hosted-fallback-armed.outputs.ran == 'true'
     name: Performance Baseline
     runs-on: ubuntu-latest
     
@@ -161,18 +202,9 @@ jobs:
         name: performance-log
         path: performance-log.txt
 
-  build-matrix:
-    name: Multi-Platform Build Test
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: [ubuntu-latest, z13-a, macos-latest]
-        dotnet-version: ['8.0.x']
-    # NuGet.config declares the DevelApp-ai GitHub Packages feed with
-    # %NUGET_AUTH_TOKEN% credentials - without this env the restore on z13-a
-    # burns the whole NU1301 retry ladder (~90s) unauthenticated and fails
-    # (first z13-a run 2026-12-22). Same wiring as the green build-and-test
-    # lane in ci-cd-enhanced.yml.
+  build-z13a:
+    name: build-z13a
+    runs-on: [self-hosted, z13-a]
     env:
       NUGET_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       # Locale pin (probe PR #335, z7 generation, 2026-12-22): z13-a runs under
@@ -190,7 +222,142 @@ jobs:
     - name: Setup .NET
       uses: actions/setup-dotnet@v5
       with:
-        dotnet-version: ${{ matrix.dotnet-version }}
+        dotnet-version: '8.0.x'
+    
+    - name: Restore dependencies
+      run: |
+        # Retry: GitHub Packages restore intermittently fails (NU1301) on Windows runners
+        dotnet restore src/Minotaur.sln || (sleep 20 && dotnet restore src/Minotaur.sln) || (sleep 40 && dotnet restore src/Minotaur.sln)
+    
+    - name: Build solution
+      run: dotnet build src/Minotaur.sln --no-restore --configuration Release
+    
+    - name: Run tests
+      shell: bash
+      run: |
+        # Surface failed tests as GitHub annotations: on the public job page the
+        # raw log requires sign-in, but annotations are visible to everyone
+        set +e
+        dotnet test src/Minotaur.sln --no-build --configuration Release --verbosity normal 2>&1 | tee /tmp/test-output.txt
+        test_exit=${PIPESTATUS[0]}
+        set -e
+        if [ "$test_exit" -ne 0 ]; then
+          grep -E '^\s+Failed [A-Za-z]' /tmp/test-output.txt | head -10 | while IFS= read -r line; do
+            printf '::error title=Failed test::%s\n' "$(printf '%s' "$line" | sed 's/^[[:space:]]*//' | tr -d '\r' | head -c 240)"
+          done
+          exit "$test_exit"
+        fi
+
+  build-hosted:
+    name: build-hosted
+    needs: [hosted-fallback-armed]
+    if: needs.hosted-fallback-armed.outputs.ran == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: read
+      actions: write
+    env:
+      NUGET_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # Locale pin (probe PR #335, z7 generation, 2026-12-22): z13-a runs under
+      # da-DK and the corpus generator/parser formats decimals culture-dependent
+      # - "110,5" vs the committed corpus "110.5" - failing both
+      # ParserRuntimeBenchmarkTests corpus lanes (780/787 otherwise green).
+      # Hosted runners are effectively invariant; pin the lane so it does not
+      # depend on the runner machine's locale. Deeper fix (invariant
+      # formatting in the generator itself) tracked separately.
+      DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: '1'
+    steps:
+      - name: Follow the local lane - stand down when it carries, carry when it cannot
+        shell: bash
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Follows the local lane to a terminal state (max ~15 min). Local
+          # success -> cancel this hosted job (saves the duplicate suite);
+          # local failure or an unreachable runner -> this lane carries the
+          # suite. continue-on-error: a denied cancel or gh hiccup means a
+          # duplicated suite, never a lost one. gh api --jq only.
+          jobs="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100"
+          for i in $(seq 1 30); do
+            local_status=$(gh api "$jobs" --jq '.jobs[] | select(.name == "build-z13a") | .status')
+            local_conclusion=$(gh api "$jobs" --jq '.jobs[] | select(.name == "build-z13a") | .conclusion')
+            if [ "$local_status" = "queued" ]; then
+              echo "local lane queued (runner unreachable) - carrying the suite"
+              exit 0
+            fi
+            if [ "$local_status" = "completed" ]; then
+              if [ "$local_conclusion" = "success" ]; then
+                own_id=$(gh api "$jobs" --jq '.jobs[] | select(.name == "build-hosted") | .id')
+                echo "local lane succeeded - standing down (cancelling job $own_id)"
+                gh api -X POST "repos/$GITHUB_REPOSITORY/actions/jobs/$own_id/cancel" || echo "cancel denied - carrying a duplicate suite"
+                sleep 30
+                exit 0
+              fi
+              echo "local lane concluded $local_conclusion - carrying the suite"
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "local lane still in_progress after the follow window - carrying the suite"
+
+    - name: Checkout code
+      uses: actions/checkout@v5
+    
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v5
+      with:
+        dotnet-version: '8.0.x'
+    
+    - name: Restore dependencies
+      run: |
+        # Retry: GitHub Packages restore intermittently fails (NU1301) on Windows runners
+        dotnet restore src/Minotaur.sln || (sleep 20 && dotnet restore src/Minotaur.sln) || (sleep 40 && dotnet restore src/Minotaur.sln)
+    
+    - name: Build solution
+      run: dotnet build src/Minotaur.sln --no-restore --configuration Release
+    
+    - name: Run tests
+      shell: bash
+      run: |
+        # Surface failed tests as GitHub annotations: on the public job page the
+        # raw log requires sign-in, but annotations are visible to everyone
+        set +e
+        dotnet test src/Minotaur.sln --no-build --configuration Release --verbosity normal 2>&1 | tee /tmp/test-output.txt
+        test_exit=${PIPESTATUS[0]}
+        set -e
+        if [ "$test_exit" -ne 0 ]; then
+          grep -E '^\s+Failed [A-Za-z]' /tmp/test-output.txt | head -10 | while IFS= read -r line; do
+            printf '::error title=Failed test::%s\n' "$(printf '%s' "$line" | sed 's/^[[:space:]]*//' | tr -d '\r' | head -c 240)"
+          done
+          exit "$test_exit"
+        fi
+
+  build-hosted-macos:
+    name: build-hosted-macos
+    needs: [hosted-fallback-armed]
+    if: needs.hosted-fallback-armed.outputs.ran == 'true' && github.event_name != 'pull_request'
+    runs-on: macos-latest
+    env:
+      NUGET_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # Locale pin (probe PR #335, z7 generation, 2026-12-22): z13-a runs under
+      # da-DK and the corpus generator/parser formats decimals culture-dependent
+      # - "110,5" vs the committed corpus "110.5" - failing both
+      # ParserRuntimeBenchmarkTests corpus lanes (780/787 otherwise green).
+      # Hosted runners are effectively invariant; pin the lane so it does not
+      # depend on the runner machine's locale. Deeper fix (invariant
+      # formatting in the generator itself) tracked separately.
+      DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: '1'
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v5
+    
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v5
+      with:
+        dotnet-version: '8.0.x'
     
     - name: Restore dependencies
       run: |
