@@ -269,39 +269,39 @@ jobs:
       # formatting in the generator itself) tracked separately.
       DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: '1'
     steps:
-      - name: Follow the local lane - stand down when it carries, carry when it cannot
-        shell: bash
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # Follows the local lane to a terminal state (max ~15 min). Local
-          # success -> cancel this hosted job (saves the duplicate suite);
-          # local failure or an unreachable runner -> this lane carries the
-          # suite. continue-on-error: a denied cancel or gh hiccup means a
-          # duplicated suite, never a lost one. gh api --jq only.
-          jobs="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100"
-          for i in $(seq 1 30); do
-            local_status=$(gh api "$jobs" --jq '.jobs[] | select(.name == "build-z13a") | .status')
-            local_conclusion=$(gh api "$jobs" --jq '.jobs[] | select(.name == "build-z13a") | .conclusion')
-            if [ "$local_status" = "queued" ]; then
-              echo "local lane queued (runner unreachable) - carrying the suite"
+    - name: Follow the local lane - stand down when it carries, carry when it cannot
+      shell: bash
+      continue-on-error: true
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        # Follows the local lane to a terminal state (max ~15 min). Local
+        # success -> cancel this hosted job (saves the duplicate suite);
+        # local failure or an unreachable runner -> this lane carries the
+        # suite. continue-on-error: a denied cancel or gh hiccup means a
+        # duplicated suite, never a lost one. gh api --jq only.
+        jobs="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100"
+        for i in $(seq 1 30); do
+          local_status=$(gh api "$jobs" --jq '.jobs[] | select(.name == "build-z13a") | .status')
+          local_conclusion=$(gh api "$jobs" --jq '.jobs[] | select(.name == "build-z13a") | .conclusion')
+          if [ "$local_status" = "queued" ]; then
+            echo "local lane queued (runner unreachable) - carrying the suite"
+            exit 0
+          fi
+          if [ "$local_status" = "completed" ]; then
+            if [ "$local_conclusion" = "success" ]; then
+              own_id=$(gh api "$jobs" --jq '.jobs[] | select(.name == "build-hosted") | .id')
+              echo "local lane succeeded - standing down (cancelling job $own_id)"
+              gh api -X POST "repos/$GITHUB_REPOSITORY/actions/jobs/$own_id/cancel" || echo "cancel denied - carrying a duplicate suite"
+              sleep 30
               exit 0
             fi
-            if [ "$local_status" = "completed" ]; then
-              if [ "$local_conclusion" = "success" ]; then
-                own_id=$(gh api "$jobs" --jq '.jobs[] | select(.name == "build-hosted") | .id')
-                echo "local lane succeeded - standing down (cancelling job $own_id)"
-                gh api -X POST "repos/$GITHUB_REPOSITORY/actions/jobs/$own_id/cancel" || echo "cancel denied - carrying a duplicate suite"
-                sleep 30
-                exit 0
-              fi
-              echo "local lane concluded $local_conclusion - carrying the suite"
-              exit 0
-            fi
-            sleep 30
-          done
-          echo "local lane still in_progress after the follow window - carrying the suite"
+            echo "local lane concluded $local_conclusion - carrying the suite"
+            exit 0
+          fi
+          sleep 30
+        done
+        echo "local lane still in_progress after the follow window - carrying the suite"
 
     - name: Checkout code
       uses: actions/checkout@v5
