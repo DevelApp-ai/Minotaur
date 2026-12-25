@@ -11,6 +11,8 @@
 
   <ItemGroup>
     <PackageReference Include="develapp.labyrinth" Version="0.1.1" />
+    <PackageReference Include="DevelApp.StepLexer" Version="1.100.1" />
+    <PackageReference Include="DevelApp.StepParser" Version="1.100.1" />
   </ItemGroup>
 
   <!--
@@ -29,6 +31,23 @@
                   DestinationFolder="$(LabyrinthGrammarDir)" />
     <DownloadFile SourceUrl="$(LabyrinthGrammarsRoot)/data-config/yaml/YAML.grammar"
                   DestinationFolder="$(LabyrinthGrammarDir)" />
+
+    <!--
+      Parse-surface grammars (Minotaur#315/#316): downloaded alongside the
+      Labyrinth target grammars so the MCP parse tool (minotaur mcp ->
+      minotaur.parse) resolves them by name. PowerFx lives under
+      programming-languages/; Dataverse under data-config/ (data-config
+      grammars stay out of the legacy grammar-index.json per YAML #181).
+    -->
+    <ItemGroup>
+      <ParseSurfaceGrammar Include="programming-languages/powerfx" MainFile="PowerFx.grammar" />
+      <ParseSurfaceGrammar Include="data-config/dataverse" MainFile="Dataverse.grammar" />
+    </ItemGroup>
+    <MakeDir Directories="@(ParseSurfaceGrammar->'$(LabyrinthGrammarDir)\targets\%(Identity)')" />
+    <DownloadFile SourceUrl="$(LabyrinthGrammarsRoot)/%(ParseSurfaceGrammar.Identity)/%(ParseSurfaceGrammar.MainFile)"
+                  DestinationFolder="@(ParseSurfaceGrammar->'$(LabyrinthGrammarDir)\targets\%(Identity)')" />
+    <DownloadFile SourceUrl="$(LabyrinthGrammarsRoot)/%(ParseSurfaceGrammar.Identity)/Labyrinth.extension"
+                  DestinationFolder="@(ParseSurfaceGrammar->'$(LabyrinthGrammarDir)\targets\%(Identity)')" />
 
     <!--
       Labyrinth target grammars: the languages Labyrinth security-check rules
