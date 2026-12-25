@@ -19,9 +19,11 @@ name: all-ok
 #
 # Triggers:
 #   pull_request    - immediate early evaluation (posts pending while checks run)
-#   check_run       - re-evaluate when any check completes; event-driven
-#                     replacement for the 5-min cron, so the final verdict
-#                     lands within seconds of the last check finishing
+#   check_run       - kept as a backstop. NOTE (2026-12-25): check_run events
+#                     do NOT fire for Actions-created check runs (verified on
+#                     Minotaur #346 / Orlogiq #209), so the reliable final
+#                     verdict comes from the settle wait inside the reconcile
+#                     job, not from re-evaluation triggers
 #   schedule        - daily hosted backstop (self-heals anything missed)
 #   workflow_dispatch - instant manual re-check
 # Every non-pull_request path loops over ALL open PRs, so a single event
@@ -88,7 +90,7 @@ jobs:
   reconcile-z13a-linux:
     name: reconcile-z13a-linux
     runs-on: [self-hosted, z13-a-linux]
-    timeout-minutes: 15
+        timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -214,6 +216,62 @@ jobs:
             '
           }
 
+          # Waits until the head sha board settles (2026-12-25 fix): check_run
+          # events do NOT fire for Actions-created check runs (verified on
+          # Minotaur #346 and Orlogiq #209: no check_run-triggered reconciler
+          # runs ever appeared), so a single early evaluation leaves a stale
+          # pending behind. Wait for every Actions run of this head sha
+          # (except this own run) and every check run (except this
+          # reconciler own lanes) to complete, confirmed by a second stable
+          # poll 60s later. Budget ~27 min; on timeout the evaluate below
+          # still posts an honest verdict on what it sees.
+          wait_for_board() {
+            local sha="$1" i rp cp stable
+            stable=0
+            for i in $(seq 1 55); do
+              rp=$(api_get "/repos/$repo/actions/runs?head_sha=$sha&per_page=100" | awk -v me="$GITHUB_RUN_ID" '
+                BEGIN { RS = "{" }
+                {
+                  id = ""; st = ""
+                  if (match($0, /"id": *[0-9]+/)) { id = substr($0, RSTART, RLENGTH); sub(/^"id": */, "", id) }
+                  if (match($0, /"status": *"[^"]*"/)) { st = substr($0, RSTART, RLENGTH); sub(/^"status": *"/, "", st); sub(/"$/, "", st) }
+                  if (id != "" && st != "" && id != me && st != "completed") n++
+                }
+                END { print n + 0 }
+              ')
+              cp=$(api_get "/repos/$repo/commits/$sha/check-runs?per_page=100" | awk '
+                BEGIN { RS = "{"; n = 0 }
+                {
+                  if (!match($0, /"name": *"[^"]*"/)) next
+                  nm = substr($0, RSTART, RLENGTH)
+                  sub(/^"name": *"/, "", nm)
+                  sub(/"$/, "", nm)
+                  if (nm ~ /^reconcile/) next
+                  if (!match($0, /"status": *"[^"]*"/)) next
+                  st = substr($0, RSTART, RLENGTH)
+                  sub(/^"status": *"/, "", st)
+                  sub(/"$/, "", st)
+                  if (st != "completed") n++
+                }
+                END { print n + 0 }
+              ')
+              echo "settle poll $i: $rp workflow run(s), $cp check run(s) not completed"
+              if [ "$rp" -eq 0 ] && [ "$cp" -eq 0 ]; then
+                stable=$((stable + 1))
+                if [ "$stable" -ge 2 ]; then
+                  echo "board settled (stable on 2 consecutive polls)"
+                  return 0
+                fi
+                sleep 60
+              else
+                stable=0
+                sleep 30
+              fi
+            done
+            echo "board did not settle within the wait window - evaluating on the current board"
+            return 0
+          }
+
           evaluate() {
             local prn="$1" sha="$2" prurl="$3" result state desc
             result="$(api_get "/repos/$repo/commits/$sha/check-runs?per_page=100" | classify)"
@@ -224,6 +282,7 @@ jobs:
           }
 
           if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            wait_for_board "$head_sha"
             evaluate "$pr_number" "$head_sha" "$pr_url"
           else
             for prn in $(api_get "/repos/$repo/pulls?state=open&per_page=100" | grep -oE '"number": *[0-9]+' | grep -oE '[0-9]+'); do
@@ -238,7 +297,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: [hosted-fallback-armed]
     if: ${{ needs.hosted-fallback-armed.outputs.ran == 'true' }}
-    timeout-minutes: 15
+        timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -248,14 +307,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Follows the local lane to a terminal state (max ~15 min). Local
+          # Follows the local lane to a terminal state (max ~30 min). Local
           # success -> cancel this hosted job (saves the duplicate pass);
           # local failure or an unreachable runner -> this lane carries the
           # reconcile. continue-on-error: a denied cancel or gh hiccup means a
           # duplicated pass, never a lost one. gh api --jq only (bash runs with
           # -e -o pipefail).
           jobs="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100"
-          for i in $(seq 1 30); do
+          for i in $(seq 1 60); do
             local_status=$(gh api "$jobs" --jq '.jobs[] | select(.name == "reconcile-z13a-linux") | .status')
             local_conclusion=$(gh api "$jobs" --jq '.jobs[] | select(.name == "reconcile-z13a-linux") | .conclusion')
             if [ "$local_status" = "queued" ]; then
@@ -399,6 +458,62 @@ jobs:
             '
           }
 
+          # Waits until the head sha board settles (2026-12-25 fix): check_run
+          # events do NOT fire for Actions-created check runs (verified on
+          # Minotaur #346 and Orlogiq #209: no check_run-triggered reconciler
+          # runs ever appeared), so a single early evaluation leaves a stale
+          # pending behind. Wait for every Actions run of this head sha
+          # (except this own run) and every check run (except this
+          # reconciler own lanes) to complete, confirmed by a second stable
+          # poll 60s later. Budget ~27 min; on timeout the evaluate below
+          # still posts an honest verdict on what it sees.
+          wait_for_board() {
+            local sha="$1" i rp cp stable
+            stable=0
+            for i in $(seq 1 55); do
+              rp=$(api_get "/repos/$repo/actions/runs?head_sha=$sha&per_page=100" | awk -v me="$GITHUB_RUN_ID" '
+                BEGIN { RS = "{" }
+                {
+                  id = ""; st = ""
+                  if (match($0, /"id": *[0-9]+/)) { id = substr($0, RSTART, RLENGTH); sub(/^"id": */, "", id) }
+                  if (match($0, /"status": *"[^"]*"/)) { st = substr($0, RSTART, RLENGTH); sub(/^"status": *"/, "", st); sub(/"$/, "", st) }
+                  if (id != "" && st != "" && id != me && st != "completed") n++
+                }
+                END { print n + 0 }
+              ')
+              cp=$(api_get "/repos/$repo/commits/$sha/check-runs?per_page=100" | awk '
+                BEGIN { RS = "{"; n = 0 }
+                {
+                  if (!match($0, /"name": *"[^"]*"/)) next
+                  nm = substr($0, RSTART, RLENGTH)
+                  sub(/^"name": *"/, "", nm)
+                  sub(/"$/, "", nm)
+                  if (nm ~ /^reconcile/) next
+                  if (!match($0, /"status": *"[^"]*"/)) next
+                  st = substr($0, RSTART, RLENGTH)
+                  sub(/^"status": *"/, "", st)
+                  sub(/"$/, "", st)
+                  if (st != "completed") n++
+                }
+                END { print n + 0 }
+              ')
+              echo "settle poll $i: $rp workflow run(s), $cp check run(s) not completed"
+              if [ "$rp" -eq 0 ] && [ "$cp" -eq 0 ]; then
+                stable=$((stable + 1))
+                if [ "$stable" -ge 2 ]; then
+                  echo "board settled (stable on 2 consecutive polls)"
+                  return 0
+                fi
+                sleep 60
+              else
+                stable=0
+                sleep 30
+              fi
+            done
+            echo "board did not settle within the wait window - evaluating on the current board"
+            return 0
+          }
+
           evaluate() {
             local prn="$1" sha="$2" prurl="$3" result state desc
             result="$(api_get "/repos/$repo/commits/$sha/check-runs?per_page=100" | classify)"
@@ -409,6 +524,7 @@ jobs:
           }
 
           if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            wait_for_board "$head_sha"
             evaluate "$pr_number" "$head_sha" "$pr_url"
           else
             for prn in $(api_get "/repos/$repo/pulls?state=open&per_page=100" | grep -oE '"number": *[0-9]+' | grep -oE '[0-9]+'); do
