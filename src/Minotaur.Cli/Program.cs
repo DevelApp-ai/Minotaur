@@ -3,12 +3,14 @@ using Minotaur.Labyrinth;
 namespace Minotaur.Cli;
 
 /// <summary>
-/// Minotaur command line: runs Labyrinth SAST rule packs over source files.
+/// Minotaur command line: runs Labyrinth SAST rule packs over source files
+/// and exposes the generic parse surface over MCP stdio.
 ///
 ///   minotaur labyrinth scan --rules &lt;dir&gt; --grammar &lt;name&gt; --src &lt;file|dir&gt;
 ///       [--ext .cs,.py] [--sarif out.sarif] [--baseline b.json] [--write-baseline b.json]
 ///   minotaur labyrinth verify-corpus --rules &lt;dir&gt; --tests &lt;dir&gt;
 ///   minotaur labyrinth grammars
+///   minotaur mcp
 /// </summary>
 public static class Program
 {
@@ -41,6 +43,7 @@ public static class Program
             return args[0] switch
             {
                 "labyrinth" => Labyrinth(args.Skip(1).ToArray()),
+                "mcp" => McpServer.Run(),
                 "help" or "--help" or "-h" => Usage(),
                 _ => Usage(),
             };
@@ -257,7 +260,7 @@ public static class Program
     private static int Usage()
     {
         Console.WriteLine("""
-            Minotaur CLI — Labyrinth SAST scanning.
+            Minotaur CLI — Labyrinth SAST scanning + generic parse surface.
 
             Usage:
               minotaur labyrinth scan --rules <dir|pack> --grammar <name> --src <file|dir>
@@ -265,6 +268,7 @@ public static class Program
               minotaur labyrinth verify-corpus --rules <dir|pack> --tests <dir> [--json report.json]
               minotaur labyrinth pack build --rules <dir> --grammar <name> --out <file> [--id <packId>]
               minotaur labyrinth grammars
+              minotaur mcp
 
             scan          Scan source files with a Labyrinth rule pack. --rules may be a pack
                           root with per-grammar subdirectories (then only rules/<grammar> is
@@ -280,6 +284,11 @@ public static class Program
                           attribution source/source-url/license of each rule is carried inside
                           and presented with every finding).
             grammars      List the Labyrinth target grammars.
+            mcp           Start the MCP stdio server (newline-delimited JSON-RPC 2.0). Exposes
+                          'minotaur.parse' (parse a source file with any downloaded grammar,
+                          returns the parse result as JSON) and 'minotaur.grammars' (list
+                          resolvable grammars). Generic over all Minotaur-Grammars grammars
+                          (Minotaur#315); used by Golem's PowerFx translator (Golem#355).
             """);
         return LabyrinthExitCodes.Success;
     }

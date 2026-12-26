@@ -11,6 +11,8 @@
 
   <ItemGroup>
     <PackageReference Include="develapp.labyrinth" Version="0.1.1" />
+    <PackageReference Include="DevelApp.StepLexer" Version="1.100.1" />
+    <PackageReference Include="DevelApp.StepParser" Version="1.100.1" />
   </ItemGroup>
 
   <!--
@@ -29,6 +31,16 @@
                   DestinationFolder="$(LabyrinthGrammarDir)" />
     <DownloadFile SourceUrl="$(LabyrinthGrammarsRoot)/data-config/yaml/YAML.grammar"
                   DestinationFolder="$(LabyrinthGrammarDir)" />
+
+    <!--
+      Parse-surface grammars (Minotaur#315/#316) are downloaded by the
+      separate DownloadParseSurfaceGrammars target below, which is
+      fault-tolerant: a grammar that has not yet merged to
+      Minotaur-Grammars main (e.g. Dataverse, Minotaur-Grammars#319)
+      404s without breaking the build. The GrammarResolver probes the
+      Grammars/ directory at runtime, so grammars resolve by name as
+      soon as they are downloaded.
+    -->
 
     <!--
       Labyrinth target grammars: the languages Labyrinth security-check rules
@@ -89,5 +101,31 @@
             CopyToOutputDirectory="PreserveNewest"
             Visible="false" />
     </ItemGroup>
+  </Target>
+
+  <!--
+    Parse-surface grammars for the MCP parse tool (Minotaur#315/#316).
+    Fault-tolerant (ContinueOnError): a grammar that has not yet merged
+    to Minotaur-Grammars main 404s without breaking the build. The
+    GrammarResolver probes Grammars/ at runtime, so grammars resolve by
+    name as soon as they land on main and are downloaded.
+  -->
+  <Target Name="DownloadParseSurfaceGrammars"
+          BeforeTargets="PrepareForBuild"
+          Condition="'$(SkipGrammarDownload)' != 'true'">
+    <PropertyGroup>
+      <LabyrinthGrammarDir>$(MSBuildProjectDirectory)\Grammars</LabyrinthGrammarDir>
+    </PropertyGroup>
+    <ItemGroup>
+      <ParseSurfaceGrammar Include="programming-languages/powerfx" MainFile="PowerFx.grammar" />
+      <ParseSurfaceGrammar Include="data-config/dataverse" MainFile="Dataverse.grammar" />
+    </ItemGroup>
+    <MakeDir Directories="@(ParseSurfaceGrammar->'$(LabyrinthGrammarDir)\targets\%(Identity)')" />
+    <DownloadFile SourceUrl="$(LabyrinthGrammarsRoot)/%(ParseSurfaceGrammar.Identity)/%(ParseSurfaceGrammar.MainFile)"
+                  DestinationFolder="@(ParseSurfaceGrammar->'$(LabyrinthGrammarDir)\targets\%(Identity)')"
+                  ContinueOnError="true" />
+    <DownloadFile SourceUrl="$(LabyrinthGrammarsRoot)/%(ParseSurfaceGrammar.Identity)/Labyrinth.extension"
+                  DestinationFolder="@(ParseSurfaceGrammar->'$(LabyrinthGrammarDir)\targets\%(Identity)')"
+                  ContinueOnError="true" />
   </Target>
 </Project>
