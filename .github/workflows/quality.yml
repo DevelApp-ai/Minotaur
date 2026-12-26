@@ -1,22 +1,16 @@
-name: Code Quality Checks
+name: quality
+
+on:
+  pull_request:
 
 permissions:
   contents: read
-  packages: read
+  pull-requests: write
 
-on:
-  push:
-    branches: [ main, develop, 'copilot/**' ]
-  pull_request:
-    branches: [ main, develop ]
-
-env:
-  # Org decision #8: GitHub Packages reads authenticate with the org
-  # secret, falling back to GITHUB_TOKEN (packages: read). Plain GITHUB_TOKEN
-  # 403s persistently on windows runners (NU1301, see #216); the sbob lanes
-  # (sbob-choco.yml) already use this form.
-  NUGET_AUTH_TOKEN: ${{ secrets.PACKAGES_READ_TOKEN || github.token }}
-
+# PROBE BRANCH ONLY - generation 4: culture hypothesis. z13-a runs under
+# da-DK; a culture-dependent number formatter would emit "110,5" where the
+# committed corpus has "110.5". Run the two failing tests with invariant
+# globalization forced and post the verdict.
 jobs:
   hosted-fallback-armed:
     name: hosted-fallback-armed
@@ -60,65 +54,8 @@ jobs:
     runs-on: ubuntu-latest
     
     steps:
-    - name: Checkout code
-      uses: actions/checkout@v5
-      with:
-        fetch-depth: 0  # Full history for better analysis
-    
-    - name: Setup .NET
-      uses: actions/setup-dotnet@v5
-      with:
-        dotnet-version: '8.0.x'
-    
-    - name: Restore dependencies
-      run: |
-        # Retry: GitHub Packages restore intermittently fails (NU1301) on Windows runners
-        dotnet restore src/Minotaur.sln || (sleep 20 && dotnet restore src/Minotaur.sln) || (sleep 40 && dotnet restore src/Minotaur.sln)
-    
-    - name: Build solution
-      run: dotnet build src/Minotaur.sln --no-restore --configuration Release
-    
-    - name: Install code analysis tools
-      run: |
-        dotnet tool install --global dotnet-reportgenerator-globaltool
-        dotnet tool install --global dotnet-counters
-    
-    - name: Run tests with coverage
-      run: |
-        dotnet test src/Minotaur.sln --configuration Release --collect:"XPlat Code Coverage" --results-directory ./TestResults/ --logger "trx;LogFileName=test-results.trx" || echo "No test projects found"
-    
-    - name: Check for coverage files
-      id: coverage_check
-      run: |
-        if find ./TestResults -name "coverage.cobertura.xml" -type f | grep -q .; then
-          echo "coverage_found=true" >> $GITHUB_OUTPUT
-        else
-          echo "coverage_found=false" >> $GITHUB_OUTPUT
-          echo "::notice::No coverage files found. When adding test projects, ensure they include the coverlet.collector NuGet package for coverage collection."
-        fi
-    
-    - name: Generate coverage report
-      if: steps.coverage_check.outputs.coverage_found == 'true'
-      run: |
-        reportgenerator "-reports:./TestResults/**/coverage.cobertura.xml" "-targetdir:./CoverageReport" "-reporttypes:Html;JsonSummary"
-    
-    - name: Upload coverage report
-      if: steps.coverage_check.outputs.coverage_found == 'true'
-      uses: actions/upload-artifact@v6
-      with:
-        name: coverage-report
-        path: ./CoverageReport/
-    
-    - name: Check coverage threshold
-      if: steps.coverage_check.outputs.coverage_found == 'true'
-      run: |
-        if [ -f "./CoverageReport/Summary.json" ]; then
-          coverage=$(cat ./CoverageReport/Summary.json | grep -o '"coverage":[0-9.]*' | cut -d':' -f2)
-          echo "Code coverage: $coverage%"
-          if (( $(echo "$coverage < 70" | bc -l) )); then
-            echo "::warning::Code coverage ($coverage%) is below the recommended threshold of 70%"
-          fi
-        fi
+      - name: Checkout code
+        uses: actions/checkout@v5
 
   documentation-check:
     needs: [hosted-fallback-armed]
