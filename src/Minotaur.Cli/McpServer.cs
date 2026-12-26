@@ -43,7 +43,7 @@ public static class McpServer
                 response = JsonSerializer.Serialize(new
                 {
                     jsonrpc = "2.0",
-                    id = (object?)null,
+                    id = null,
                     error = new { code = -32603, message = ex.Message },
                 }, JsonOptions);
             }
