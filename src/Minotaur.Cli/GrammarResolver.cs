@@ -54,7 +54,7 @@ public static class GrammarResolver
         // 1. Known-name map (ids, short names, file names).
         if (KnownGrammarPaths.TryGetValue(grammarName, out var relative))
         {
-            var known = Path.Combine(grammarsRoot, relative.Replace('/', Path.DirectorySeparatorChar));
+            var known = Path.Join(grammarsRoot, relative.Replace('/', Path.DirectorySeparatorChar));
             if (File.Exists(known))
             {
                 return known;
@@ -62,7 +62,7 @@ public static class GrammarResolver
         }
 
         // 2. Direct probe: <root>/<name> as a file.
-        var direct = Path.Combine(grammarsRoot, grammarName);
+        var direct = Path.Join(grammarsRoot, grammarName);
         if (File.Exists(direct))
         {
             return direct;
