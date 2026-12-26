@@ -40,11 +40,15 @@ public static class McpServer
             }
             catch (Exception ex)
             {
-                response = JsonSerializer.Serialize(new
+                response = JsonSerializer.Serialize(new Dictionary<string, object?>
                 {
-                    jsonrpc = "2.0",
-                    id = null,
-                    error = new { code = -32603, message = ex.Message },
+                    ["jsonrpc"] = "2.0",
+                    ["id"] = null,
+                    ["error"] = new Dictionary<string, object>
+                    {
+                        ["code"] = -32603,
+                        ["message"] = ex.Message,
+                    },
                 }, JsonOptions);
             }
 
