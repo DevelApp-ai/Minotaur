@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Minotaur.Labyrinth;
 
 namespace Minotaur.Cli;
 
