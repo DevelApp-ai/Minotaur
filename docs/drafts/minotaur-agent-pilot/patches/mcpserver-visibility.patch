@@ -1,0 +1,8 @@
+# Applied by gate.sh after materializing files/ and before the build.
+# One-word visibility change so the new Minotaur.Agents plugin (separate assembly)
+# can drive the existing MCP tool dispatch without duplicating it.
+--- a/src/Minotaur.Cli/McpServer.cs
++++ b/src/Minotaur.Cli/McpServer.cs
+@@ -62 +62 @@
+-    private static string HandleLine(string line, string grammarsRoot)
++    internal static string HandleLine(string line, string grammarsRoot)

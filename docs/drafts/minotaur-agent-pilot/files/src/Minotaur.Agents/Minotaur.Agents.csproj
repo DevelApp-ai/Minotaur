@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <!-- Binary spawned by Orlog Agents hosts as stdio://minotaur (framework TDS §4/§7). -->
+    <AssemblyName>minotaur-agent</AssemblyName>
+    <RootNamespace>Minotaur.Agents</RootNamespace>
+    <PackageId>DevelApp.Minotaur.Agents</PackageId>
+    <Description>Orlogiq.Agents plugin for Minotaur: IAgentPlugin + IAgentTools over the 'minotaur mcp' tool surface (Minotaur #350, Orlogiq #162).</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Orlogiq.Agents ships in the Orlogiq NuGet; pin the first release carrying
+         OA0+OA1+OA2 (proposed v1.4.0 line). gate.sh pre-checks the namespace is present. -->
+    <PackageReference Include="Orlogiq" Version="1.4.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Reuse the 'minotaur mcp' dispatch via McpServerPublic (new file in Minotaur.Cli). -->
+    <ProjectReference Include="..\Minotaur.Cli\Minotaur.Cli.csproj" />
+  </ItemGroup>
+
+</Project>
