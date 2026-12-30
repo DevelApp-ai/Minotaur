@@ -21,6 +21,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Minotaur.Benchmarks.ParserRuntime;
 using Minotaur.Benchmarks.ParserRuntime.Antlr.Generated;
 using Minotaur.Benchmarks.ParserRuntime.HandWritten;
+using System.Globalization;
 
 namespace Minotaur.Tests.Benchmarks;
 
@@ -199,6 +200,36 @@ public class ParserRuntimeBenchmarkTests
                 Assert.AreEqual(generated, committed,
                     $"Committed corpus file must match the deterministic generator: {path}");
             }
+        }
+    }
+
+    [TestMethod]
+    public void Corpus_Generator_IsCultureInvariant()
+    {
+        // Issue #336: the corpus generator must produce byte-identical output
+        // regardless of the current culture. da-DK uses comma decimal separators,
+        // so (index % 997) + 0.5 would render as "0,5" instead of "0.5" without
+        // invariant-culture formatting.
+        var originalCulture = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = new CultureInfo("da-DK");
+
+            foreach (var dsl in new[] { CaseDsl.Config, CaseDsl.Query, CaseDsl.Template })
+            {
+                var underDaDk = Corpus.Render(dsl, CorpusSize.Small);
+
+                CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+                var underInvariant = Corpus.Render(dsl, CorpusSize.Small);
+                CultureInfo.CurrentCulture = new CultureInfo("da-DK");
+
+                Assert.AreEqual(underInvariant, underDaDk,
+                    $"Corpus generation for {dsl} must be byte-identical under da-DK and invariant culture (issue #336)");
+            }
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = originalCulture;
         }
     }
 

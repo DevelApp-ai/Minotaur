@@ -17,6 +17,7 @@
 
 using Minotaur.Core;
 using Minotaur.Plugins;
+using System.Globalization;
 using System.Reflection;
 using System.Linq;
 
@@ -125,18 +126,18 @@ public partial class StepParserIntegration
 
     private bool IsLiteral(string token)
     {
-        return int.TryParse(token, out _) ||
-               double.TryParse(token, out _) ||
+        return int.TryParse(token, NumberStyles.Integer, CultureInfo.InvariantCulture, out _) ||
+               double.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out _) ||
                bool.TryParse(token, out _) ||
                (token.StartsWith("\"") && token.EndsWith("\""));
     }
 
     private object? ParseLiteralValue(string token)
     {
-        if (int.TryParse(token, out var intValue))
+        if (int.TryParse(token, NumberStyles.Integer, CultureInfo.InvariantCulture, out var intValue))
             return intValue;
 
-        if (double.TryParse(token, out var doubleValue))
+        if (double.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out var doubleValue))
             return doubleValue;
 
         if (bool.TryParse(token, out var boolValue))

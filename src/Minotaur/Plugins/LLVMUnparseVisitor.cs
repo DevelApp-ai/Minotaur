@@ -17,6 +17,7 @@
 
 using Minotaur.Core;
 using Minotaur.Visitors;
+using System.Globalization;
 using System.Text;
 
 namespace Minotaur.Plugins;
@@ -194,13 +195,13 @@ public class LLVMUnparseVisitor : CognitiveGraphVisitorBase
             var cleanText = text.Trim('"', '\'');
             AppendIndentedIR($"{literalVar} = call %ast_node* @create_string_literal_node(i8* getelementptr inbounds ([{cleanText.Length + 1} x i8], [{cleanText.Length + 1} x i8]* @.str.{GetStringLiteralId(cleanText)}, i64 0, i64 0))");
         }
-        else if (int.TryParse(text, out int intValue))
+        else if (int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int intValue))
         {
             AppendIndentedIR($"{literalVar} = call %ast_node* @create_integer_literal_node(i32 {intValue})");
         }
-        else if (double.TryParse(text, out double doubleValue))
+        else if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double doubleValue))
         {
-            AppendIndentedIR($"{literalVar} = call %ast_node* @create_float_literal_node(double {doubleValue:F6})");
+            AppendIndentedIR(string.Format(CultureInfo.InvariantCulture, $"{literalVar} = call %ast_node* @create_float_literal_node(double {{0:F6}})", doubleValue));
         }
         else
         {
