@@ -15,6 +15,7 @@
  * along with Minotaur. If not, see <https://www.gnu.org/licenses/>.
  */
 
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -88,7 +89,7 @@ public static class Corpus
                     sb.Append("host_").Append(index).Append(" = worker_").Append(index % 97).Append('\n');
                     sb.Append("note_").Append(index).Append(" = \"edge node ").Append(index % 512).Append(" of 10.5\"").Append('\n');
                     sb.Append("tags_").Append(index).Append(" = [").Append(index % 8192).Append(", ")
-                      .Append((index % 997) + 0.5).Append(", \"tag_").Append(index % 256).Append("\", enabled_")
+                      .Append(((index % 997) + 0.5).ToString(CultureInfo.InvariantCulture)).Append(", \"tag_").Append(index % 256).Append("\", enabled_")
                       .Append(index % 128).Append(']').Append('\n');
                     sb.Append("weight_").Append(index).Append(" = ").Append(index % 9).Append('\n');
                     sb.Append("tier_").Append(index).Append(" = tier_").Append(index % 5).Append('\n');

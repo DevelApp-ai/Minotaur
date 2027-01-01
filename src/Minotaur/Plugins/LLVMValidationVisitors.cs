@@ -17,6 +17,7 @@
 
 using Minotaur.Core;
 using Minotaur.Visitors;
+using System.Globalization;
 
 namespace Minotaur.Plugins;
 
@@ -358,8 +359,8 @@ public class LLVMIRValidationVisitor : CognitiveGraphVisitorBase
             var text = terminal.Text;
             return (text.StartsWith('"') && text.EndsWith('"')) ||
                    (text.StartsWith('\'') && text.EndsWith('\'')) ||
-                   int.TryParse(text, out _) ||
-                   double.TryParse(text, out _) ||
+                   int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out _) ||
+                   double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out _) ||
                    bool.TryParse(text, out _);
         }
         return false;
